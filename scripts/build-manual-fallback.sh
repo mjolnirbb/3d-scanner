@@ -40,8 +40,8 @@ done
   --java "$WORK/gen" \
   --min-sdk-version 26 \
   --target-sdk-version 34 \
-  --version-code 1 \
-  --version-name 0.1.0-spike \
+  --version-code 2 \
+  --version-name 0.2.0 \
   --auto-add-overlay \
   "$WORK"/compiled/*.zip
 
@@ -53,8 +53,8 @@ public final class BuildConfig {
   public static final boolean DEBUG = true;
   public static final String APPLICATION_ID = "com.mjolnirbb.scanner3d";
   public static final String BUILD_TYPE = "debug";
-  public static final int VERSION_CODE = 1;
-  public static final String VERSION_NAME = "0.1.0-spike";
+  public static final int VERSION_CODE = 2;
+  public static final String VERSION_NAME = "0.2.0";
 }
 JAVA
 
@@ -105,6 +105,6 @@ fi
 mkdir -p "$HOME/workspace/your_files"
 "$BT/apksigner" sign --ks "$DEBUG_KS" --ks-pass pass:android \
   --key-pass pass:android --ks-key-alias androiddebugkey \
-  --out "$HOME/workspace/your_files/3d-scanner-spike-debug.apk" \
+  --out "$HOME/workspace/your_files/3d-scanner-v0.2.0-debug.apk" \
   "$WORK/app-aligned.apk"
-echo "APK built: $HOME/workspace/your_files/3d-scanner-spike-debug.apk"
+echo "APK built: $HOME/workspace/your_files/3d-scanner-v0.2.0-debug.apk"

@@ -4,8 +4,11 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.ContentValues
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
@@ -14,7 +17,9 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.webkit.JavascriptInterface
 import android.webkit.WebViewClient
+import android.util.Base64
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -28,6 +33,7 @@ class MainActivity : Activity() {
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var cameraCaptureUri: Uri? = null
     private var cameraCaptureFile: File? = null
+    private var pendingJsPermissionCallback = false
 
     companion object {
         private const val TRUSTED_HOST = "appassets.androidplatform.net"
@@ -56,8 +62,19 @@ class MainActivity : Activity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        // Tiny bridge, only reachable from the bundled asset origin because
+        // navigation away from it is blocked below.
+        webView.addJavascriptInterface(ScannerBridge(), "ScannerNative")
 
         webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView,
+                request: WebResourceRequest
+            ): Boolean {
+                // Only the bundled origin may load; everything else blocked.
+                return request.url.host != TRUSTED_HOST
+            }
+
             override fun shouldInterceptRequest(
                 view: WebView,
                 request: WebResourceRequest
@@ -184,15 +201,125 @@ class MainActivity : Activity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != REQ_CAMERA_PERMISSION) return
-        val request = pendingPermissionRequest ?: return
-        pendingPermissionRequest = null
         val granted = grantResults.isNotEmpty() &&
-            grantResults[0] == PackageManager.PERMISSION_GRANTED &&
-            request.origin?.host == TRUSTED_HOST
-        if (granted) {
-            request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
-        } else {
-            request.deny()
+            grantResults[0] == PackageManager.PERMISSION_GRANTED
+        val request = pendingPermissionRequest
+        pendingPermissionRequest = null
+        if (request != null) {
+            if (granted && request.origin?.host == TRUSTED_HOST) {
+                request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
+            } else {
+                request.deny()
+            }
+        }
+        if (pendingJsPermissionCallback) {
+            pendingJsPermissionCallback = false
+            notifyJsCameraPermission(granted)
+        }
+    }
+
+    private fun notifyJsCameraPermission(granted: Boolean) {
+        runOnUiThread {
+            webView.evaluateJavascript(
+                "window.__cameraPermissionResult && window.__cameraPermissionResult($granted)",
+                null
+            )
+        }
+    }
+
+    private fun hasCameraPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /** Minimal bridge for the bundled web app: camera permission up front,
+     *  export file saving, app settings. No other surface. */
+    inner class ScannerBridge {
+        @JavascriptInterface
+        fun hasCameraPermission(): Boolean = this@MainActivity.hasCameraPermission()
+
+        @JavascriptInterface
+        fun requestCameraPermission() {
+            runOnUiThread {
+                if (hasCameraPermission()) {
+                    notifyJsCameraPermission(true)
+                } else {
+                    pendingJsPermissionCallback = true
+                    ActivityCompat.requestPermissions(
+                        this@MainActivity,
+                        arrayOf(Manifest.permission.CAMERA),
+                        REQ_CAMERA_PERMISSION
+                    )
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun openAppSettings() {
+            runOnUiThread {
+                try {
+                    startActivity(
+                        Intent(
+                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:$packageName")
+                        )
+                    )
+                } catch (e: Exception) {
+                    // Settings unavailable; JS already shows retry guidance.
+                }
+            }
+        }
+
+        /** Save an export file. API 29+: MediaStore Downloads.
+         *  API 26-28: app-specific external files + share sheet.
+         *  Returns a human-readable status for the UI. */
+        @JavascriptInterface
+        fun saveFile(filename: String, mimeType: String, base64: String): String {
+            val safeName = filename.replace(Regex("[^A-Za-z0-9._-]"), "-")
+                .ifBlank { "scan-export" }
+            val bytes = try {
+                Base64.decode(base64, Base64.DEFAULT)
+            } catch (e: Exception) {
+                return "Export failed: bad data."
+            }
+            return try {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                        put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val uri = contentResolver.insert(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI, values
+                    ) ?: return "Export failed: Downloads unavailable."
+                    contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        ?: return "Export failed: could not write file."
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    contentResolver.update(uri, values, null, null)
+                    "Saved $safeName to Downloads (${bytes.size} bytes)."
+                } else {
+                    val dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                        ?: filesDir
+                    dir.mkdirs()
+                    val file = File(dir, safeName)
+                    file.writeBytes(bytes)
+                    val uri = FileProvider.getUriForFile(
+                        this@MainActivity, "$packageName.fileprovider", file
+                    )
+                    val share = Intent(Intent.ACTION_SEND).apply {
+                        type = mimeType
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runOnUiThread {
+                        startActivity(Intent.createChooser(share, "Save / share $safeName"))
+                    }
+                    "Saved $safeName (${bytes.size} bytes) — share sheet opened."
+                }
+            } catch (e: Exception) {
+                "Export failed: ${e.message ?: e.javaClass.simpleName}"
+            }
         }
     }
 

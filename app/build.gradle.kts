@@ -11,8 +11,8 @@ android {
         applicationId = "com.mjolnirbb.scanner3d"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0-spike"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     // Release signing comes ONLY from environment variables (CI secrets).

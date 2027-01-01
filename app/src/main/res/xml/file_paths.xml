@@ -3,4 +3,10 @@
     <cache-path
         name="camera_captures"
         path="camera/" />
+    <external-files-path
+        name="exports"
+        path="Download/" />
+    <files-path
+        name="internal_exports"
+        path="." />
 </paths>
