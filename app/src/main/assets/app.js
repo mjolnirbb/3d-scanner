@@ -1353,7 +1353,7 @@
   function exportReport(mesh) {
     var bb = G.bbox(mesh);
     return {
-      app: '3D Scanner', version: '0.3.1',
+      app: '3D Scanner', version: '0.4.0',
       method: 'profile-traced parametric reconstruction (not full photogrammetry)',
       name: state.name, shape: state.shape, shapeLabel: state.shapeLabel || SHAPE_LABELS[state.shape] || state.shape, color: state.color,
       reference: { type: state.refType, label: state.refLabel || null, agreedMm: state.refMm, widthMm: state.refWidthMm, tolerancePct: state.tolerance },
@@ -1422,6 +1422,109 @@
     syncToForm(); goto('agree');
   });
 
+  /* ---------- Gemini AI (key milik pengguna, tersimpan lokal) ---------- */
+  var geminiCb = {};
+  window.__geminiResult = function (id, ok, text) {
+    var cb = geminiCb[id]; delete geminiCb[id];
+    if (cb) cb(ok, text);
+  };
+  function geminiKey() { try { return localStorage.getItem('scanner3d-gemini-key') || ''; } catch (e) { return ''; } }
+  function geminiModel() { try { return localStorage.getItem('scanner3d-gemini-model') || 'gemini-2.5-flash'; } catch (e) { return 'gemini-2.5-flash'; } }
+  function refreshGeminiUi() {
+    var k = geminiKey();
+    $('fGeminiKey').value = k ? '••••••••••••' : '';
+    $('fGeminiModel').value = geminiModel();
+    $('geminiKeyStatus').textContent = k
+      ? 'Key tersimpan di HP ini ✓ AI siap dipakai di langkah Bentuk.'
+      : 'Belum ada key. Scanner tetap jalan tanpa AI.';
+  }
+  $('btnGeminiSave').addEventListener('click', function () {
+    var v = $('fGeminiKey').value.trim();
+    if (v && v.indexOf('•') < 0) {
+      try { localStorage.setItem('scanner3d-gemini-key', v); } catch (e) {}
+    }
+    try { localStorage.setItem('scanner3d-gemini-model', $('fGeminiModel').value); } catch (e) {}
+    refreshGeminiUi();
+    $('geminiKeyStatus').textContent = geminiKey() ? 'Key tersimpan di HP ini ✓' : 'Isi key-nya dulu ya.';
+  });
+  $('btnGeminiClear').addEventListener('click', function () {
+    try { localStorage.removeItem('scanner3d-gemini-key'); } catch (e) {}
+    refreshGeminiUi();
+  });
+  function geminiCall(payload) {
+    return new Promise(function (resolve, reject) {
+      var key = geminiKey(), model = geminiModel();
+      if (!key) { reject(new Error('API key Gemini belum diisi (langkah Siapkan).')); return; }
+      if (window.ScannerNative && ScannerNative.geminiRequest) {
+        var id = 'g' + Date.now() + Math.random().toString(36).slice(2);
+        geminiCb[id] = function (ok, text) { if (ok) resolve(text); else reject(new Error(text)); };
+        ScannerNative.geminiRequest(key, model, JSON.stringify(payload), id);
+      } else {
+        fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+          body: JSON.stringify(payload)
+        }).then(function (r) { return r.text().then(function (t) {
+          if (!r.ok) throw new Error('HTTP ' + r.status + ': ' + t.slice(0, 400));
+          resolve(t);
+        }); }).catch(reject);
+      }
+    });
+  }
+  $('btnGeminiAnalyze').addEventListener('click', function () {
+    var st = $('geminiStatus');
+    var angles = ['Front','Right','Back','Left','Top'].filter(function (a) { return state.photos[a]; });
+    if (!angles.length) { st.textContent = 'Foto bendanya dulu ya (langkah Foto), minimal foto Depan.'; return; }
+    if (!geminiKey()) { st.textContent = 'Isi API key Gemini dulu di langkah Siapkan.'; return; }
+    syncFromForm();
+    st.textContent = '✨ AI lagi melihat ' + angles.length + ' foto…';
+    $('btnGeminiAnalyze').disabled = true;
+    var shapes = Object.keys(SHAPE_LABELS).join(', ');
+    var prompt = 'Kamu mesin 3D scanner. Foto-foto ini (' + angles.join(', ') + ') adalah satu benda yang sama dari beberapa sudut. ' +
+      'Di benda ditempel stiker persegi panjang ' + state.refMm + ' x ' + (state.refWidthMm || '?') + ' mm sebagai referensi ukuran resmi. ' +
+      'Jawab HANYA JSON valid tanpa markdown, format: ' +
+      '{"name":"nama benda bahasa Indonesia","shape":"salah satu dari: ' + shapes + '","shapeLabel":"nama bentuk bebas bila shape freeform, selain itu kosong",' +
+      '"color":"#rrggbb warna dominan benda","dimsMm":{"p":panjang,"l":lebar,"t":tinggi},' +
+      '"profile":[{"h":0,"r":0.5}],"sticker":{"x1":0,"y1":0,"x2":0,"y2":0},"notes":"catatan singkat bahasa Indonesia"}. ' +
+      'profile = 12 titik siluet depan dari bawah (h=0) ke atas (h=1); r = setengah lebar benda di ketinggian itu dibagi setengah lebar maksimum (0..1), ikuti lekuk aslinya. ' +
+      'sticker = ujung kiri dan kanan sisi panjang stiker di foto pertama (Depan), koordinat 0..1 terhadap lebar/tinggi foto; bila stiker tidak terlihat isi null. ' +
+      'dimsMm diperkirakan dari ukuran stiker. Angka saja, tanpa satuan.';
+    var parts = [{ text: prompt }];
+    angles.forEach(function (a) {
+      var d = state.photos[a].dataUrl;
+      parts.push({ inline_data: { mime_type: 'image/jpeg', data: d.slice(d.indexOf(',') + 1) } });
+    });
+    geminiCall({ contents: [{ parts: parts }], generationConfig: { temperature: 0.2, responseMimeType: 'application/json' } })
+    .then(function (text) {
+      var resp = JSON.parse(text);
+      var out = resp.candidates[0].content.parts.map(function (x) { return x.text || ''; }).join('');
+      var ai = JSON.parse(out.replace(/```json|```/g, '').trim());
+      var applied = [];
+      if (ai.name) { state.name = ai.name; applied.push('nama: ' + ai.name); }
+      if (ai.shape && SHAPE_LABELS[ai.shape]) { state.shape = ai.shape; state.shapeLabel = ai.shapeLabel || ''; applied.push('bentuk: ' + (ai.shapeLabel || SHAPE_LABELS[ai.shape])); }
+      if (/^#[0-9a-f]{6}$/i.test(ai.color || '')) state.color = ai.color;
+      if (ai.dimsMm && ai.dimsMm.p > 0 && ai.dimsMm.t > 0) {
+        state.widthMm = Math.round(ai.dimsMm.p * 10) / 10;
+        state.depthMm = Math.round((ai.dimsMm.l || ai.dimsMm.p) * 10) / 10;
+        state.heightMm = Math.round(ai.dimsMm.t * 10) / 10;
+        applied.push('ukuran ≈ ' + state.widthMm + ' × ' + state.depthMm + ' × ' + state.heightMm + ' mm');
+      }
+      if (Array.isArray(ai.profile) && ai.profile.length >= 4) {
+        state.profile = ai.profile.map(function (q) {
+          return { h: Math.min(1, Math.max(0, +q.h || 0)), r: Math.min(1, Math.max(0.02, +q.r || 0.5)) };
+        }).sort(function (a, b) { return a.h - b.h; });
+        state.manualProfile = false;
+        applied.push(state.profile.length + ' titik kuning dari AI');
+      }
+      if (ai.sticker && isFinite(ai.sticker.x1)) applied.push('stiker ketemu AI');
+      syncToForm(); drawProfile(); updateProfileStatus(); saveDraft();
+      st.textContent = '✨ AI selesai — ' + applied.join(' · ') + (ai.notes ? '. ' + ai.notes : '') + ' Cek titik kuningnya, geser kalau kurang pas.';
+    })
+    .catch(function (e) { st.textContent = 'AI gagal: ' + e.message; })
+    .then(function () { $('btnGeminiAnalyze').disabled = false; });
+  });
+  refreshGeminiUi();
+
   /* ---------- init ---------- */
   try {
     var draft = JSON.parse(localStorage.getItem('scanner3d-draft') || 'null');
@@ -1433,5 +1536,5 @@
   $('progressBar').style.width = '20%';
   $('stepHint').textContent = STEP_HINTS.agree;
   checkPermission();
-  $('diagLine').textContent = 'Mode offline siap · v0.3.1';
+  $('diagLine').textContent = 'Siap · v0.4.0 · AI Gemini opsional';
 })();

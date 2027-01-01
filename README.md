@@ -228,3 +228,7 @@ adb shell am start -n com.mjolnirbb.scanner3d/.MainActivity
    validation check; save the scan; export STL/OBJ/GLB/JSON and confirm
    files land in Downloads (API 29+) or the share sheet (API 26–28).
 6. Reopen the saved scan from Saved. Repeat on the second phone.
+
+## v0.4.0 — AI Gemini (opsional)
+
+Pengguna memasukkan API key Gemini sendiri di langkah Siapkan; key hanya tersimpan lokal di HP (localStorage) dan dikirim hanya ke endpoint Gemini Google lewat bridge native saat tombol Analisis AI ditekan. AI mengenali benda, memilih bentuk, memasang titik profil siluet, mencari stiker referensi, dan memperkirakan ukuran dari stiker. Tanpa key, scanner tetap berfungsi offline seperti biasa.

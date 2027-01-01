@@ -81,8 +81,25 @@
     <label>Lebar pembanding L (mm, boleh kosong)<input id="fRefWidth" type="number" inputmode="decimal" step="0.1" min="0" placeholder="Lebar stiker, contoh 30" value="30"></label>
   </div>
   <p class="hint" id="refHint"></p>
+  <div class="card">
+    <div class="row spread"><b>✨ AI Gemini</b><span class="hint">opsional, bikin scanner jauh lebih pintar</span></div>
+    <p class="hint">Masukkan API key Gemini punyamu sendiri. Key hanya tersimpan di HP ini dan hanya dikirim ke Google saat kamu menekan Analisis AI. Tanpa key pun scanner tetap jalan seperti biasa.</p>
+    <label>API key Gemini<input id="fGeminiKey" type="password" placeholder="Tempel API key di sini" autocomplete="off"></label>
+    <div class="row">
+      <label>Model<select id="fGeminiModel">
+        <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (paling hemat &amp; cepat)</option>
+        <option value="gemini-2.5-flash">gemini-2.5-flash (cepat)</option>
+        <option value="gemini-2.5-pro">gemini-2.5-pro (paling pintar)</option>
+        <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+      </select></label>
+      <button id="btnGeminiSave" type="button">Simpan key</button>
+      <button id="btnGeminiClear" type="button">Hapus key</button>
+    </div>
+    <p id="geminiKeyStatus" class="hint"></p>
+  </div>
   <button class="primary" type="button" data-goto="capture">Lanjut: ambil foto →</button>
 </section>
+
 
 <section id="step-capture" class="step">
   <h2>Foto bendanya</h2>
@@ -132,6 +149,10 @@
 
 <section id="step-profile" class="step">
   <h2>Rapikan bentuknya</h2>
+  <div class="card"><div class="row spread"><b>✨ Analisis AI (Gemini)</b><span class="hint">dari foto-foto kamu</span></div>
+  <p class="hint">AI mengenali benda, memilih bentuk, memasang titik kuning mengikuti siluet, mencari stiker referensi, dan memperkirakan ukuran P × L × T.</p>
+  <button id="btnGeminiAnalyze" class="primary" type="button">✨ Analisis foto dengan AI</button>
+  <p id="geminiStatus" class="hint"></p></div>
   <div class="tip"><b>Titik kuning terpasang otomatis</b> mengikuti siluet foto Depan, dan foto samping otomatis membentuk kedalamannya. Kalau ada yang meleset, geser titiknya manual — geseranmu yang menang.</div>
   <canvas id="profileCanvas" width="340" height="420"></canvas>
   <p id="profileStatus" class="hint"></p>

@@ -25,6 +25,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.webkit.WebViewAssetLoader
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import org.json.JSONObject
 
 class MainActivity : Activity() {
 
@@ -267,6 +270,42 @@ class MainActivity : Activity() {
                     // Settings unavailable; JS already shows retry guidance.
                 }
             }
+        }
+
+
+        /** Gemini AI request, native so no CORS limit. API key comes from
+         *  the user (typed in the app, stored only on this phone) and is
+         *  sent only to Google's Gemini endpoint. Result returns through
+         *  window.__geminiResult(callbackId, ok, text). */
+        @JavascriptInterface
+        fun geminiRequest(apiKey: String, model: String, payloadJson: String, callbackId: String) {
+            Thread {
+                var ok = false
+                var text = ""
+                try {
+                    val safeModel = model.replace(Regex("[^A-Za-z0-9._-]"), "")
+                    val url = URL("https://generativelanguage.googleapis.com/v1beta/models/" +
+                        safeModel + ":generateContent")
+                    val conn = url.openConnection() as HttpURLConnection
+                    conn.requestMethod = "POST"
+                    conn.connectTimeout = 30000
+                    conn.readTimeout = 120000
+                    conn.doOutput = true
+                    conn.setRequestProperty("Content-Type", "application/json")
+                    conn.setRequestProperty("x-goog-api-key", apiKey)
+                    conn.outputStream.use { it.write(payloadJson.toByteArray(Charsets.UTF_8)) }
+                    val code = conn.responseCode
+                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                    text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                    ok = code in 200..299
+                    if (!ok) text = "HTTP " + code + ": " + text.take(600)
+                } catch (e: Exception) {
+                    text = "Koneksi gagal: " + (e.message ?: e.javaClass.simpleName)
+                }
+                val js = "window.__geminiResult && window.__geminiResult(" +
+                    JSONObject.quote(callbackId) + "," + ok + "," + JSONObject.quote(text) + ")"
+                runOnUiThread { webView.evaluateJavascript(js, null) }
+            }.start()
         }
 
         /** Save an export file. API 29+: MediaStore Downloads.
