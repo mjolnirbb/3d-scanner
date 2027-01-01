@@ -312,7 +312,7 @@
       width: w, height: h,
       blur: q.blur, exposure: q.exposure, quality: q.label
     };
-    if (angle === 'Front') { taps = []; state.traced = null; state.manualProfile = false; skinCache = null; }
+    if (angle === 'Front') { taps = []; state.traced = null; state.photoBox = null; state.manualProfile = false; skinCache = null; }
     if (angle === 'Left' || angle === 'Right') state.profileDepth = null;
     if (state.silhouettes) delete state.silhouettes[angle];
     if (angle === 'Top') { state.footprint = null; state.footprintKey = null; }
@@ -622,9 +622,20 @@
     function paint(img) {
       var p = profilePlot(canvas);
       if (img) {
-        var r = containRect(canvas.width, canvas.height, img.naturalWidth, img.naturalHeight);
-        ctx.globalAlpha = 0.45;
-        ctx.drawImage(img, r.x, r.y, r.w, r.h);
+        ctx.globalAlpha = 0.55;
+        var box = state.photoBox;
+        if (box && box.w > 0.03 && box.h > 0.03) {
+          // Register photo so the object box aligns with the profile plot:
+          // yellow points then sit on the object's real silhouette.
+          var sx = (p.maxHalf * 2) / (box.w * img.naturalWidth);
+          var sy = (p.bottom - p.top) / (box.h * img.naturalHeight);
+          ctx.drawImage(img, p.cx - p.maxHalf - box.x * img.naturalWidth * sx,
+            p.top - box.y * img.naturalHeight * sy,
+            img.naturalWidth * sx, img.naturalHeight * sy);
+        } else {
+          var r = containRect(canvas.width, canvas.height, img.naturalWidth, img.naturalHeight);
+          ctx.drawImage(img, r.x, r.y, r.w, r.h);
+        }
         ctx.globalAlpha = 1;
       }
       // centre axis
@@ -792,7 +803,7 @@
         if (cy2 < H - 1) seed(cx2, cy2 + 1);
       }
       function isFg(x, y) { return !reached[y * W + x]; }
-      var rows = [], minY = H, maxY = -1, x, y;
+      var rows = [], minY = H, maxY = -1, allMinX = W, allMaxX = -1, x, y;
       for (y = 0; y < H; y++) {
         var minX = W, maxX = -1, count = 0;
         for (x = 0; x < W; x++) {
@@ -803,7 +814,7 @@
           }
         }
         rows.push(count > W * 0.02 ? { minX: minX, maxX: maxX, count: count } : null);
-        if (rows[y]) { if (y < minY) minY = y; if (y > maxY) maxY = y; }
+        if (rows[y]) { if (y < minY) minY = y; if (y > maxY) maxY = y; if (minX < allMinX) allMinX = minX; if (maxX > allMaxX) allMaxX = maxX; }
       }
       if (maxY <= minY) {
         $('profileStatus').textContent =
@@ -874,6 +885,7 @@
       }
       if (angle === 'Front') {
         state.traced = { points: points, angled: angled, angle: angle, photoKey: key };
+        if (!state.photoBox) state.photoBox = { x: allMinX / W, y: minY / H, w: (allMaxX - allMinX) / W, h: (maxY - minY) / H };
         if (!state.manualProfile) {
           state.profile = points.map(function (q) { return { h: q.h, r: q.r }; });
         }
@@ -1353,7 +1365,7 @@
   function exportReport(mesh) {
     var bb = G.bbox(mesh);
     return {
-      app: '3D Scanner', version: '0.4.0',
+      app: '3D Scanner', version: '0.4.1',
       method: 'profile-traced parametric reconstruction (not full photogrammetry)',
       name: state.name, shape: state.shape, shapeLabel: state.shapeLabel || SHAPE_LABELS[state.shape] || state.shape, color: state.color,
       reference: { type: state.refType, label: state.refLabel || null, agreedMm: state.refMm, widthMm: state.refWidthMm, tolerancePct: state.tolerance },
@@ -1429,11 +1441,10 @@
     if (cb) cb(ok, text);
   };
   function geminiKey() { try { return localStorage.getItem('scanner3d-gemini-key') || ''; } catch (e) { return ''; } }
-  function geminiModel() { try { return localStorage.getItem('scanner3d-gemini-model') || 'gemini-2.5-flash'; } catch (e) { return 'gemini-2.5-flash'; } }
+  function geminiModel() { return 'gemini-3.5-flash-lite'; }
   function refreshGeminiUi() {
     var k = geminiKey();
     $('fGeminiKey').value = k ? '••••••••••••' : '';
-    $('fGeminiModel').value = geminiModel();
     $('geminiKeyStatus').textContent = k
       ? 'Key tersimpan di HP ini ✓ AI siap dipakai di langkah Bentuk.'
       : 'Belum ada key. Scanner tetap jalan tanpa AI.';
@@ -1443,7 +1454,6 @@
     if (v && v.indexOf('•') < 0) {
       try { localStorage.setItem('scanner3d-gemini-key', v); } catch (e) {}
     }
-    try { localStorage.setItem('scanner3d-gemini-model', $('fGeminiModel').value); } catch (e) {}
     refreshGeminiUi();
     $('geminiKeyStatus').textContent = geminiKey() ? 'Key tersimpan di HP ini ✓' : 'Isi key-nya dulu ya.';
   });
@@ -1481,12 +1491,14 @@
     $('btnGeminiAnalyze').disabled = true;
     var shapes = Object.keys(SHAPE_LABELS).join(', ');
     var prompt = 'Kamu mesin 3D scanner. Foto-foto ini (' + angles.join(', ') + ') adalah satu benda yang sama dari beberapa sudut. ' +
+      'PENTING: benda utama saja — abaikan alas, kotak penyangga, meja, lantai, dan latar; jangan masukkan alas/kotak ke siluet maupun ukuran. ' +
       'Di benda ditempel stiker persegi panjang ' + state.refMm + ' x ' + (state.refWidthMm || '?') + ' mm sebagai referensi ukuran resmi. ' +
       'Jawab HANYA JSON valid tanpa markdown, format: ' +
       '{"name":"nama benda bahasa Indonesia","shape":"salah satu dari: ' + shapes + '","shapeLabel":"nama bentuk bebas bila shape freeform, selain itu kosong",' +
       '"color":"#rrggbb warna dominan benda","dimsMm":{"p":panjang,"l":lebar,"t":tinggi},' +
-      '"profile":[{"h":0,"r":0.5}],"sticker":{"x1":0,"y1":0,"x2":0,"y2":0},"notes":"catatan singkat bahasa Indonesia"}. ' +
-      'profile = 12 titik siluet depan dari bawah (h=0) ke atas (h=1); r = setengah lebar benda di ketinggian itu dibagi setengah lebar maksimum (0..1), ikuti lekuk aslinya. ' +
+      '"bbox":{"x":0,"y":0,"w":0,"h":0},"profile":[{"h":0,"r":0.5}],"sticker":{"x1":0,"y1":0,"x2":0,"y2":0},"notes":"catatan singkat bahasa Indonesia"}. ' +
+      'bbox = kotak batas benda utama saja di foto pertama (Depan), koordinat 0..1, tanpa alas/kotak/meja. ' +
+      'profile = 12 titik siluet depan benda utama saja (bukan alasnya) dari bawah (h=0) ke atas (h=1); r = setengah lebar benda di ketinggian itu dibagi setengah lebar maksimum (0..1), ikuti lekuk aslinya. ' +
       'sticker = ujung kiri dan kanan sisi panjang stiker di foto pertama (Depan), koordinat 0..1 terhadap lebar/tinggi foto; bila stiker tidak terlihat isi null. ' +
       'dimsMm diperkirakan dari ukuran stiker. Angka saja, tanpa satuan.';
     var parts = [{ text: prompt }];
@@ -1516,6 +1528,10 @@
         state.manualProfile = false;
         applied.push(state.profile.length + ' titik kuning dari AI');
       }
+      if (ai.bbox && ai.bbox.w > 0.03 && ai.bbox.h > 0.03) {
+        state.photoBox = { x: +ai.bbox.x || 0, y: +ai.bbox.y || 0, w: +ai.bbox.w, h: +ai.bbox.h };
+        applied.push('kotak benda dari AI');
+      }
       if (ai.sticker && isFinite(ai.sticker.x1)) applied.push('stiker ketemu AI');
       syncToForm(); drawProfile(); updateProfileStatus(); saveDraft();
       st.textContent = '✨ AI selesai — ' + applied.join(' · ') + (ai.notes ? '. ' + ai.notes : '') + ' Cek titik kuningnya, geser kalau kurang pas.';
@@ -1536,5 +1552,5 @@
   $('progressBar').style.width = '20%';
   $('stepHint').textContent = STEP_HINTS.agree;
   checkPermission();
-  $('diagLine').textContent = 'Siap · v0.4.0 · AI Gemini opsional';
+  $('diagLine').textContent = 'Siap · v0.4.1 · AI Gemini opsional';
 })();
