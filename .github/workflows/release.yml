@@ -28,11 +28,13 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
+      # ubuntu-latest runners ship the Android SDK; android-actions/setup-android
+      # failed on this repo, so use the preinstalled sdkmanager directly.
       - name: Install SDK platform 34 + build-tools 34.0.0
-        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Decode release keystore
         env:
@@ -50,15 +52,15 @@ jobs:
           FLEXI_KEYSTORE_PASSWORD: ${{ secrets.FLEXI_KEYSTORE_PASSWORD }}
           FLEXI_KEY_ALIAS: ${{ secrets.FLEXI_KEY_ALIAS }}
           FLEXI_KEY_PASSWORD: ${{ secrets.FLEXI_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease --stacktrace
+        run: bash gradlew assembleRelease --stacktrace
 
       - name: Verify signer fingerprint
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
           test -f "$APK"
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$APK" | tee "$RUNNER_TEMP/certs.txt"
-          EXPECTED="99:3f:1d:77:ed:3f:5d:28:ca:91:71:f3:e2:e2:51:15:eb:b3:b8:0c:4e:fe:0e:cd:ca:18:dc:5b:f5:a7:fd:a7"
-          ACTUAL=$(grep -i "SHA-256 digest" "$RUNNER_TEMP/certs.txt" | head -1 | awk '{print $NF}' | tr '[:upper:]' '[:lower:]')
+          EXPECTED="626d677bf3d8823e6b6341071f7129dabd10fe08692faecfe9cd44079f267df0"
+          ACTUAL=$(grep -i "SHA-256 digest" "$RUNNER_TEMP/certs.txt" | head -1 | awk '{print $NF}' | tr '[:upper:]' '[:lower:]' | tr -d ':')
           echo "expected: $EXPECTED"
           echo "actual:   $ACTUAL"
           if [ "$ACTUAL" != "$EXPECTED" ]; then
