@@ -366,10 +366,10 @@
     if (liveStream) { stopLive(); return; }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       $('liveStatus').textContent =
-        'Pratinjau langsung tidak tersedia di sini. Pakai Ambil foto saja.';
+        'Live camera tidak tersedia di sini. Pakai Ambil foto saja.';
       return;
     }
-    $('liveStatus').textContent = 'Menyalakan pratinjau...';
+    $('liveStatus').textContent = 'Menyalakan live camera...';
     navigator.mediaDevices.getUserMedia({
       video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
       audio: false
@@ -378,12 +378,12 @@
       var v = $('liveVideo');
       v.srcObject = stream; v.hidden = false;
       v.play();
-      $('btnLive').textContent = 'Matikan pratinjau';
+      $('btnLive').textContent = 'Matikan live camera';
       $('btnSnap').hidden = false;
       permGranted = true; updatePermUI();
-      $('liveStatus').textContent = 'Pratinjau jalan ✓ Ini hanya panduan — untuk mengukur tetap pakai Ambil foto.';
+      $('liveStatus').textContent = 'Live camera jalan ✓ Putar benda 45° tiap jepretan, tombol Jepret menyimpan ke sudut berikutnya.';
     }).catch(function (err) {
-      $('liveStatus').textContent = 'Pratinjau tidak bisa jalan (' +
+      $('liveStatus').textContent = 'Live camera tidak bisa jalan (' +
         (err && err.name ? err.name : 'error') + '). Nggak apa-apa, pakai Ambil foto saja.';
       if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) {
         permGranted = false; updatePermUI();
@@ -395,9 +395,9 @@
     liveStream = null;
     $('liveVideo').hidden = true;
     $('liveVideo').srcObject = null;
-    $('btnLive').textContent = 'Nyalakan pratinjau';
+    $('btnLive').textContent = '🎥 Nyalakan live camera';
     $('btnSnap').hidden = true;
-    $('liveStatus').textContent = 'Pratinjau mati. Untuk mengukur, Ambil foto paling bagus.';
+    $('liveStatus').textContent = 'Live camera mati.';
   }
   $('btnSnap').addEventListener('click', function () {
     var v = $('liveVideo');
@@ -1353,7 +1353,7 @@
   function exportReport(mesh) {
     var bb = G.bbox(mesh);
     return {
-      app: '3D Scanner', version: '0.3.0',
+      app: '3D Scanner', version: '0.3.1',
       method: 'profile-traced parametric reconstruction (not full photogrammetry)',
       name: state.name, shape: state.shape, shapeLabel: state.shapeLabel || SHAPE_LABELS[state.shape] || state.shape, color: state.color,
       reference: { type: state.refType, label: state.refLabel || null, agreedMm: state.refMm, widthMm: state.refWidthMm, tolerancePct: state.tolerance },
@@ -1433,5 +1433,5 @@
   $('progressBar').style.width = '20%';
   $('stepHint').textContent = STEP_HINTS.agree;
   checkPermission();
-  $('diagLine').textContent = 'Mode offline siap · v0.3.0';
+  $('diagLine').textContent = 'Mode offline siap · v0.3.1';
 })();

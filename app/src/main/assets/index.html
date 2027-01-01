@@ -95,18 +95,18 @@
     <p class="hint">Tanpa izin kamera pun kamu tetap bisa pilih foto dari galeri.</p>
   </div>
   <div class="tip"><b>Foto Depan paling penting</b> (stiker referensi terlihat menempel di benda). Lalu putar benda 45° tiap foto keliling — 8 sudut + atas + detail. Makin lengkap, makin mirip scanner mahal. Terfoto: <b id="coverage">0 / 10</b></div><p id="nextAngleHint" class="nextHint"></p>
+    <div class="card">
+    <div class="row spread"><b>🎥 Live camera</b><span class="hint">lihat langsung, jepret tiap sudut</span></div>
+    <video id="liveVideo" playsinline muted hidden></video>
+    <p id="liveStatus" class="hint">Live camera mati. Nyalakan buat melihat benda langsung dan menjepret tiap sudut tanpa keluar aplikasi.</p>
+    <div class="row">
+      <button id="btnLive" type="button">🎥 Nyalakan live camera</button>
+      <button id="btnSnap" type="button" hidden>📸 Jepret sudut ini</button>
+    </div>
+  </div>
   <div id="angleGrid"></div>
   <input id="fileCamera" type="file" accept="image/*" capture="environment" hidden>
   <input id="fileGallery" type="file" accept="image/*" hidden>
-  <div class="card">
-    <div class="row spread"><b>Pratinjau langsung</b><span class="hint">opsional, hanya panduan</span></div>
-    <video id="liveVideo" playsinline muted hidden></video>
-    <p id="liveStatus" class="hint">Pratinjau mati. Untuk hasil ukur terbaik, pakai Ambil foto di atas.</p>
-    <div class="row">
-      <button id="btnLive" type="button">Nyalakan pratinjau</button>
-      <button id="btnSnap" type="button" hidden>Simpan gambar ini</button>
-    </div>
-  </div>
   <button class="primary" type="button" data-goto="measure">Lanjut: ukur ukuran →</button>
 </section>
 
