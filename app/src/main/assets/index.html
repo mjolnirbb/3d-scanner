@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D Scanner — Camera Spike</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background:#f6f7f9; color:#111; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color:#555; margin:0 0 16px; font-size:14px; }
+  .card { background:#fff; border:1px solid #ddd; border-radius:12px; padding:14px; margin-bottom:14px; }
+  .card h2 { font-size:16px; margin:0 0 8px; }
+  button, .btn { display:block; width:100%; padding:14px; font-size:16px; border-radius:10px;
+    border:1px solid #999; background:#fff; text-align:center; cursor:pointer; margin:8px 0; }
+  button.primary, .btn.primary { background:#0b6e4f; color:#fff; border-color:#0b6e4f; font-weight:700; }
+  button:disabled { opacity:.45; }
+  .status { font-weight:700; padding:8px 10px; border-radius:8px; background:#eee; margin:8px 0; word-break:break-word; }
+  .pass { background:#d9f2e3; } .fail { background:#fbdcdc; } .wait { background:#fff3cd; }
+  pre, textarea { width:100%; font-size:12px; background:#111; color:#d6ffd6; border-radius:8px;
+    padding:10px; overflow:auto; white-space:pre-wrap; word-break:break-all; }
+  textarea { min-height:90px; border:none; }
+  video, img.preview { width:100%; max-height:50vh; object-fit:contain; background:#000; border-radius:8px; display:none; }
+  .hint { font-size:13px; color:#555; }
+</style>
+</head>
+<body>
+<h1>3D Scanner — Camera Spike</h1>
+<p class="sub">Debug test build 0.1.0-spike. Screenshot this page after each test.</p>
+
+<div class="card">
+  <h2>1. Take photo (primary)</h2>
+  <p class="hint">Opens the phone's own camera app. This is the main capture path.</p>
+  <label class="btn primary" for="photoInput">📷 Take photo</label>
+  <input id="photoInput" type="file" accept="image/*" capture="environment" hidden>
+  <label class="btn" for="galleryInput">Choose from gallery</label>
+  <input id="galleryInput" type="file" accept="image/*" hidden>
+  <div id="photoStatus" class="status wait">TAKE PHOTO: not tested yet</div>
+  <img id="photoPreview" class="preview" alt="Captured photo preview">
+  <div id="photoInfo" class="hint"></div>
+</div>
+
+<div class="card">
+  <h2>2. Live preview (secondary)</h2>
+  <p class="hint">Tests getUserMedia inside the app WebView from the trusted local origin.</p>
+  <button id="startLive">Start live preview</button>
+  <button id="stopLive" disabled>Stop live preview</button>
+  <div id="liveStatus" class="status wait">LIVE PREVIEW: not tested yet</div>
+  <video id="liveVideo" autoplay playsinline muted></video>
+</div>
+
+<div class="card">
+  <h2>Diagnostics</h2>
+  <pre id="diag">collecting…</pre>
+  <button id="copyDiag">Copy diagnostics</button>
+  <div id="copyStatus" class="hint"></div>
+  <p class="hint">If copy fails, long-press the black box above to select and copy manually.</p>
+</div>
+
+<script>
+(function () {
+  var diagEl = document.getElementById('diag');
+  var lines = [];
+  function log(k, v) { lines.push(k + ': ' + v); render(); }
+  function render() { diagEl.textContent = lines.join('\n'); }
+  function setStatus(id, text, cls) {
+    var el = document.getElementById(id);
+    el.textContent = text;
+    el.className = 'status ' + cls;
+  }
+
+  log('location.href', location.href);
+  log('location.origin', location.origin);
+  log('isSecureContext', String(window.isSecureContext));
+  log('navigator.mediaDevices', String(!!navigator.mediaDevices));
+  log('getUserMedia', String(!!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)));
+  log('userAgent', navigator.userAgent);
+
+  if (navigator.permissions && navigator.permissions.query) {
+    navigator.permissions.query({ name: 'camera' }).then(function (s) {
+      log('camera permission', s.state);
+      s.onchange = function () { log('camera permission (changed)', s.state); };
+    }).catch(function (e) {
+      log('camera permission query error', e.name + ': ' + e.message);
+    });
+  } else {
+    log('camera permission', 'permissions.query unavailable');
+  }
+  if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
+    navigator.mediaDevices.enumerateDevices().then(function (ds) {
+      log('devices', ds.map(function (d) { return d.kind; }).join(',') || '(none)');
+    }).catch(function (e) { log('enumerateDevices error', e.name + ': ' + e.message); });
+  }
+
+  // Take photo / gallery
+  function handleFile(input) {
+    var f = input.files && input.files[0];
+    if (!f) {
+      setStatus('photoStatus', 'TAKE PHOTO: FAIL — no file returned', 'fail');
+      log('photo result', 'no file');
+      return;
+    }
+    var img = document.getElementById('photoPreview');
+    img.src = URL.createObjectURL(f);
+    img.style.display = 'block';
+    var info = f.name + ' · ' + f.type + ' · ' + f.size + ' bytes (' +
+      (f.size / 1024).toFixed(1) + ' KB)';
+    document.getElementById('photoInfo').textContent = info;
+    setStatus('photoStatus', 'TAKE PHOTO: PASS — photo received', 'pass');
+    log('photo result', 'PASS ' + info);
+    img.onload = function () {
+      log('photo dimensions', img.naturalWidth + 'x' + img.naturalHeight);
+    };
+  }
+  document.getElementById('photoInput').addEventListener('change', function () { handleFile(this); });
+  document.getElementById('galleryInput').addEventListener('change', function () { handleFile(this); });
+
+  // Live preview
+  var stream = null;
+  var video = document.getElementById('liveVideo');
+  var startBtn = document.getElementById('startLive');
+  var stopBtn = document.getElementById('stopLive');
+
+  startBtn.addEventListener('click', function () {
+    if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
+      setStatus('liveStatus', 'LIVE PREVIEW: FAIL — getUserMedia unavailable', 'fail');
+      log('live result', 'FAIL getUserMedia unavailable');
+      return;
+    }
+    setStatus('liveStatus', 'LIVE PREVIEW: requesting camera…', 'wait');
+    navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' } },
+      audio: false
+    }).then(function (s) {
+      stream = s;
+      video.srcObject = s;
+      video.style.display = 'block';
+      startBtn.disabled = true;
+      stopBtn.disabled = false;
+      var track = s.getVideoTracks()[0];
+      var settings = track && track.getSettings ? track.getSettings() : {};
+      setStatus('liveStatus', 'LIVE PREVIEW: PASS — camera streaming', 'pass');
+      log('live result', 'PASS ' + JSON.stringify(settings));
+    }).catch(function (e) {
+      setStatus('liveStatus',
+        'LIVE PREVIEW: FAIL — ' + e.name + ': ' + e.message, 'fail');
+      log('live result', 'FAIL ' + e.name + ': ' + e.message);
+    });
+  });
+
+  stopBtn.addEventListener('click', function () {
+    if (stream) {
+      stream.getTracks().forEach(function (t) { t.stop(); });
+      stream = null;
+    }
+    video.srcObject = null;
+    video.style.display = 'none';
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+    setStatus('liveStatus', 'LIVE PREVIEW: stopped', 'wait');
+    log('live result', 'stopped by user');
+  });
+
+  document.getElementById('copyDiag').addEventListener('click', function () {
+    var text = lines.join('\n');
+    var done = function (ok) {
+      document.getElementById('copyStatus').textContent =
+        ok ? 'Diagnostics copied.' : 'Copy failed — long-press the black box to copy manually.';
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { done(true); },
+        function () { fallback(); });
+    } else { fallback(); }
+    function fallback() {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      try { done(document.execCommand('copy')); } catch (e) { done(false); }
+      document.body.removeChild(ta);
+    }
+  });
+})();
+</script>
+</body>
+</html>

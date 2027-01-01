@@ -1,0 +1,240 @@
+package com.mjolnirbb.scanner3d
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import android.provider.MediaStore
+import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.webkit.WebViewAssetLoader
+import java.io.File
+
+class MainActivity : Activity() {
+
+    private lateinit var webView: WebView
+    private var pendingPermissionRequest: PermissionRequest? = null
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var cameraCaptureUri: Uri? = null
+    private var cameraCaptureFile: File? = null
+
+    companion object {
+        private const val TRUSTED_HOST = "appassets.androidplatform.net"
+        private const val START_URL = "https://appassets.androidplatform.net/assets/index.html"
+        private const val REQ_CAMERA_PERMISSION = 1001
+        private const val REQ_FILE_CHOOSER = 1002
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val assetLoader = WebViewAssetLoader.Builder()
+            .setDomain(TRUSTED_HOST)
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+            .build()
+
+        webView = WebView(this)
+        setContentView(webView)
+
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            allowFileAccess = false
+            allowContentAccess = true
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        }
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView,
+                request: WebResourceRequest
+            ): WebResourceResponse? {
+                return assetLoader.shouldInterceptRequest(request.url)
+            }
+        }
+
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) {
+                val host = request.origin?.host
+                val wantsVideo = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+                if (host != TRUSTED_HOST || !wantsVideo) {
+                    request.deny()
+                    return
+                }
+                if (ContextCompat.checkSelfPermission(
+                        this@MainActivity, Manifest.permission.CAMERA
+                    ) == PackageManager.PERMISSION_GRANTED
+                ) {
+                    request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
+                } else {
+                    pendingPermissionRequest?.deny()
+                    pendingPermissionRequest = request
+                    ActivityCompat.requestPermissions(
+                        this@MainActivity,
+                        arrayOf(Manifest.permission.CAMERA),
+                        REQ_CAMERA_PERMISSION
+                    )
+                }
+            }
+
+            override fun onPermissionRequestCanceled(request: PermissionRequest) {
+                if (pendingPermissionRequest == request) pendingPermissionRequest = null
+            }
+
+            override fun onShowFileChooser(
+                webView: WebView,
+                filePathCallback: ValueCallback<Array<Uri>>,
+                fileChooserParams: FileChooserParams
+            ): Boolean {
+                this@MainActivity.filePathCallback?.onReceiveValue(null)
+                this@MainActivity.filePathCallback = filePathCallback
+                return try {
+                    startActivityForResult(
+                        buildFileChooserIntent(fileChooserParams),
+                        REQ_FILE_CHOOSER
+                    )
+                    true
+                } catch (e: Exception) {
+                    this@MainActivity.filePathCallback = null
+                    filePathCallback.onReceiveValue(null)
+                    false
+                }
+            }
+        }
+
+        if (savedInstanceState == null) {
+            webView.loadUrl(START_URL)
+        } else {
+            webView.restoreState(savedInstanceState)
+        }
+    }
+
+    private fun buildFileChooserIntent(params: WebChromeClient.FileChooserParams): Intent {
+        // Gallery / document picker
+        val acceptTypes = params.acceptTypes.filter { it.isNotBlank() }
+        val galleryIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = if (acceptTypes.size == 1) acceptTypes[0] else "image/*"
+            if (acceptTypes.size > 1) {
+                putExtra(Intent.EXTRA_MIME_TYPES, acceptTypes.toTypedArray())
+            }
+            if (params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) {
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }
+        }
+
+        // System camera capture via FileProvider (Take photo path)
+        val cameraIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+        val captureFile = try {
+            val dir = File(cacheDir, "camera").apply { mkdirs() }
+            File.createTempFile("capture_", ".jpg", dir)
+        } catch (e: Exception) {
+            null
+        }
+        if (captureFile != null &&
+            cameraIntent.resolveActivity(packageManager) != null
+        ) {
+            cameraCaptureFile = captureFile
+            val uri = FileProvider.getUriForFile(
+                this, "$packageName.fileprovider", captureFile
+            )
+            cameraCaptureUri = uri
+            cameraIntent.putExtra(MediaStore.EXTRA_OUTPUT, uri)
+            cameraIntent.addFlags(
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } else {
+            cameraCaptureFile = null
+            cameraCaptureUri = null
+        }
+
+        val captureEnabled = params.isCaptureEnabled
+        return if (captureEnabled && cameraCaptureUri != null) {
+            // capture="environment": camera first, gallery as alternative
+            Intent.createChooser(cameraIntent, "Take photo").apply {
+                putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(galleryIntent))
+            }
+        } else if (cameraCaptureUri != null) {
+            Intent.createChooser(galleryIntent, "Choose photo").apply {
+                putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(cameraIntent))
+            }
+        } else {
+            Intent.createChooser(galleryIntent, "Choose photo")
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_CAMERA_PERMISSION) return
+        val request = pendingPermissionRequest ?: return
+        pendingPermissionRequest = null
+        val granted = grantResults.isNotEmpty() &&
+            grantResults[0] == PackageManager.PERMISSION_GRANTED &&
+            request.origin?.host == TRUSTED_HOST
+        if (granted) {
+            request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
+        } else {
+            request.deny()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_FILE_CHOOSER) return
+        val callback = filePathCallback ?: return
+        filePathCallback = null
+
+        var results: Array<Uri>? = null
+        if (resultCode == RESULT_OK) {
+            results = WebChromeClient.FileChooserParams.parseResult(resultCode, data)
+            if (results.isNullOrEmpty()) {
+                val file = cameraCaptureFile
+                val uri = cameraCaptureUri
+                if (file != null && uri != null && file.exists() && file.length() > 0) {
+                    results = arrayOf(uri)
+                }
+            }
+        }
+        callback.onReceiveValue(results)
+        cameraCaptureUri = null
+        cameraCaptureFile = null
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        webView.saveState(outState)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (webView.canGoBack()) webView.goBack() else super.onBackPressed()
+    }
+
+    override fun onDestroy() {
+        pendingPermissionRequest?.deny()
+        pendingPermissionRequest = null
+        filePathCallback?.onReceiveValue(null)
+        filePathCallback = null
+        webView.destroy()
+        super.onDestroy()
+    }
+}
