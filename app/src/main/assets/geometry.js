@@ -42,6 +42,52 @@
     ],
     box: [
       { h: 0, r: 1 }, { h: 1, r: 1 }
+    ],
+    vase: [
+      { h: 0, r: 0.62 }, { h: 0.04, r: 0.78 }, { h: 0.35, r: 1 },
+      { h: 0.68, r: 0.72 }, { h: 0.86, r: 0.48 }, { h: 0.94, r: 0.52 },
+      { h: 1, r: 0.62 }
+    ],
+    bowl: [
+      { h: 0, r: 0.42 }, { h: 0.08, r: 0.5 }, { h: 0.35, r: 0.78 },
+      { h: 0.75, r: 0.96 }, { h: 1, r: 1 }
+    ],
+    bucket: [
+      { h: 0, r: 0.72 }, { h: 0.04, r: 0.76 }, { h: 0.9, r: 0.97 },
+      { h: 0.96, r: 1 }, { h: 1, r: 0.98 }
+    ],
+    pot: [
+      { h: 0, r: 0.66 }, { h: 0.05, r: 0.7 }, { h: 0.82, r: 0.92 },
+      { h: 0.88, r: 1 }, { h: 1, r: 1 }
+    ],
+    sphere: [
+      { h: 0, r: 0.03 }, { h: 0.12, r: 0.62 }, { h: 0.3, r: 0.92 },
+      { h: 0.5, r: 1 }, { h: 0.7, r: 0.92 }, { h: 0.88, r: 0.62 },
+      { h: 1, r: 0.03 }
+    ],
+    egg: [
+      { h: 0, r: 0.03 }, { h: 0.14, r: 0.72 }, { h: 0.38, r: 1 },
+      { h: 0.68, r: 0.86 }, { h: 0.9, r: 0.52 }, { h: 1, r: 0.03 }
+    ],
+    capsule: [
+      { h: 0, r: 0.03 }, { h: 0.08, r: 0.72 }, { h: 0.18, r: 1 },
+      { h: 0.82, r: 1 }, { h: 0.92, r: 0.72 }, { h: 1, r: 0.03 }
+    ],
+    pyramid: [
+      { h: 0, r: 1 }, { h: 0.02, r: 0.98 }, { h: 0.98, r: 0.04 },
+      { h: 1, r: 0.02 }
+    ],
+    tube: [
+      { h: 0, r: 1 }, { h: 0.03, r: 0.96 }, { h: 0.97, r: 0.96 },
+      { h: 1, r: 1 }
+    ],
+    plate: [
+      { h: 0, r: 0.48 }, { h: 0.18, r: 0.55 }, { h: 0.55, r: 0.86 },
+      { h: 1, r: 1 }
+    ],
+    freeform: [
+      { h: 0, r: 0.78 }, { h: 0.25, r: 0.95 }, { h: 0.55, r: 1 },
+      { h: 0.82, r: 0.88 }, { h: 1, r: 0.72 }
     ]
   };
 
@@ -93,7 +139,7 @@
   };
 
   /* Lathe a profile. cx = centre x offset. rx/rz = max radii. */
-  function addLathe(mb, profile, W, D, H, segments, cx) {
+  function addLathe(mb, profile, W, D, H, segments, cx, profileDepth, silhouettes, footprint) {
     var rings = [];
     var i, j;
     for (i = 0; i < profile.length; i++) {
@@ -102,8 +148,32 @@
       for (j = 0; j <= segments; j++) {
         var a = (j / segments) * Math.PI * 2;
         // Start seam at back (-Z) so front (+Z) gets u=0.5 for photo skin.
-        var x = cx + Math.sin(a) * profile[i].r * (W / 2);
-        var z = -Math.cos(a) * profile[i].r * (D / 2);
+        var rz = profileDepth ? profileRadiusAt(profileDepth, profile[i].h)
+                              : profile[i].r;
+        var rx = profile[i].r;
+        if (silhouettes && silhouettes.length >= 2) {
+          // Visual hull: cross-section radius in direction a is carved by
+          // every silhouette strip |cos(a - theta)| * rho <= r_theta(h).
+          var rho = 1.3;
+          for (var si = 0; si < silhouettes.length; si++) {
+            var sil = silhouettes[si];
+            var c = Math.abs(Math.cos(a - sil.theta));
+            if (c < 0.08) continue;
+            var lim = profileRadiusAt(sil.points, profile[i].h) / c;
+            if (lim < rho) rho = lim;
+          }
+          rx = rho; rz = rho;
+        }
+        if (footprint && footprint.length >= 8) {
+          // Top-view footprint carves the plan shape in every direction.
+          var fb = ((Math.round(a / (Math.PI * 2) * footprint.length) %
+            footprint.length) + footprint.length) % footprint.length;
+          var fr = footprint[fb];
+          if (fr < rx) rx = fr;
+          if (fr < rz) rz = fr;
+        }
+        var x = cx + Math.sin(a) * rx * (W / 2);
+        var z = -Math.cos(a) * rz * (D / 2);
         ring.push(mb.vertex(x, y, z, j / segments, profile[i].h));
       }
       rings.push(ring);
@@ -181,18 +251,31 @@
     var H = Math.max(1, num(opts.heightMm, 100));
     var segments = clamp(Math.round(num(opts.segments, 48)), 8, 96);
     var profile = normalizeProfile(opts.profile, shape);
+    var profileDepth = opts.profileDepth && opts.profileDepth.length >= 2
+      ? normalizeProfile(opts.profileDepth, shape) : null;
+    var silhouettes = (opts.silhouettes || []).filter(function (sil) {
+      return sil && sil.points && sil.points.length >= 2;
+    }).map(function (sil) {
+      return { theta: sil.theta || 0,
+               points: normalizeProfile(sil.points, shape) };
+    });
+    if (silhouettes.length < 2) silhouettes = null;
+    var footprint = opts.footprint && opts.footprint.length >= 8
+      ? opts.footprint : null;
     var mb = new MeshBuilder();
     if (shape === 'box') {
       addBox(mb, 0, 0, 0, W, H, D);
       // Lid slab inside the agreed bbox.
       addBox(mb, 0, H / 2 - H * 0.03, 0, W * 0.96, H * 0.06, D * 0.96);
+    } else if (shape === 'pyramid') {
+      addLathe(mb, profile, W, D, H, 4, 0, profileDepth, silhouettes, footprint);
     } else if (shape === 'mug') {
       var bodyW = W * 0.78;
       var bodyCx = -W / 2 + bodyW / 2;
-      addLathe(mb, profile, bodyW, D, H, segments, bodyCx);
+      addLathe(mb, profile, bodyW, D, H, segments, bodyCx, profileDepth, silhouettes, footprint);
       addMugHandle(mb, W, H, bodyCx, bodyW / 2);
     } else {
-      addLathe(mb, profile, W, D, H, segments, 0);
+      addLathe(mb, profile, W, D, H, segments, 0, profileDepth, silhouettes, footprint);
     }
     return {
       positions: mb.positions, indices: mb.indices, uvs: mb.uvs,

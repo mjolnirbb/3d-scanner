@@ -12,25 +12,51 @@
     });
   }
 
-  var ANGLES = ['Front', 'Back', 'Left', 'Right', 'Top', 'Detail'];
+  // Guided orbit: 8 views around (45° apart) + top + detail.
+  var ANGLES = ['Front', 'FrontRight', 'Right', 'BackRight', 'Back',
+    'BackLeft', 'Left', 'FrontLeft', 'Top', 'Detail'];
+  var ANGLE_LABELS = { Front: 'Depan ⭐', FrontRight: 'Depan-kanan 45°',
+    Right: 'Kanan 90°', BackRight: 'Belakang-kanan', Back: 'Belakang',
+    BackLeft: 'Belakang-kiri', Left: 'Kiri 90°', FrontLeft: 'Depan-kiri 45°',
+    Top: 'Atas', Detail: 'Detail' };
+  // Width-axis angle of each view's silhouette strip (radians).
+  var ANGLE_THETA = { Front: Math.PI / 2, FrontRight: Math.PI / 4,
+    Right: 0, BackRight: -Math.PI / 4, Back: Math.PI / 2,
+    BackLeft: Math.PI / 4, Left: 0, FrontLeft: -Math.PI / 4 };
+  var SHAPE_LABELS = { tumbler:'Tumbler', bottle:'Botol', can:'Kaleng', jar:'Toples',
+    mug:'Mug', bowl:'Mangkuk', plate:'Piring', bucket:'Ember', box:'Kotak',
+    cylinder:'Silinder', cone:'Kerucut', pyramid:'Piramida', sphere:'Bola',
+    egg:'Telur', capsule:'Kapsul', tube:'Tabung', vase:'Vas', pot:'Pot tanaman',
+    freeform:'Bentuk bebas' };
+  var STEP_HINTS = { agree:'Langkah 1 dari 5 — siapkan benda dan pembanding ukuran',
+    capture:'Langkah 2 dari 5 — foto Depan dulu, sudut lain menyusul',
+    measure:'Langkah 3 dari 5 — ketuk 6 titik atau ketik ukurannya',
+    profile:'Langkah 4 dari 5 — ikuti bentuk foto, geser titik kuning',
+    model:'Langkah 5 dari 5 — putar hasilnya, simpan, lalu ekspor',
+    saved:'Scan yang tersimpan di HP ini' };
   var REF_PRESETS = {
-    card: { mm: 85.6, hint: 'Standard bank/ID card long edge: 85.6 mm.' },
-    ruler: { mm: 100, hint: 'Mark a 100 mm segment on the ruler, or type your segment length.' },
-    coin: { mm: 25, hint: 'Type your coin diameter in mm.' },
-    battery: { mm: 50.5, hint: 'AA battery length: about 50.5 mm.' },
-    a4: { mm: 297, hint: 'A4 long edge: 297 mm.' },
-    custom: { mm: 100, hint: 'Type the agreed dimension of your reference.' }
+    sticker: { mm: 50, widthMm: 30, hint: 'Referensi resmi: stiker persegi panjang yang ditempel rata di benda. Isi ukuran stiker aslimu P × L (mm) — contoh 50 × 30. Tempel di permukaan paling rata menghadap kamera, jangan melengkung, warna stiker beda jauh dari benda biar terdeteksi otomatis.' },
+    card: { mm: 85.6, hint: 'Sisi panjang kartu bank/KTP standar: 85,6 mm. Letakkan kartunya di samping benda.' },
+    ruler: { mm: 100, hint: 'Tandai bagian penggaris yang terlihat, misalnya 100 mm, atau ketik panjang tandamu.' },
+    coin: { mm: 25, hint: 'Ketik diameter koinmu dalam mm.' },
+    battery: { mm: 50.5, hint: 'Panjang baterai AA sekitar 50,5 mm.' },
+    a4: { mm: 297, hint: 'Sisi panjang kertas A4: 297 mm.' },
+    custom: { mm: 100, hint: 'Tulis nama pembandingmu dan panjang P-nya. Lebar L boleh kosong.' }
   };
 
   var state = freshState();
   function freshState() {
     return {
-      id: null, name: '', shape: 'tumbler', color: '#334155',
-      refType: 'card', refMm: 85.6, tolerance: 2,
+      id: null, name: '', shape: 'tumbler', shapeLabel: '', color: '#334155',
+      refType: 'sticker', refLabel: 'Stiker persegi panjang', refMm: 50, refWidthMm: 30, tolerance: 2,
       widthMm: 100, depthMm: 100, heightMm: 200,
       photos: {}, // angle -> {dataUrl, quality, blur, exposure}
       profile: G.defaultProfile('tumbler'),
-      traced: null, // {points:[{h,r}], fitError, angled}
+      traced: null, // front silhouette {points, angled, photoKey}
+      profileDepth: null, // side silhouette points -> depth shape
+      silhouettes: {}, // angle -> {points, photoKey} visual hull
+      footprint: null, footprintKey: null, // top-view radial shape
+      manualProfile: false, // user dragged points: auto must not overwrite
       check: { label: '', realMm: null, modelMm: null, errorPct: null, pass: null },
       createdAt: null, updatedAt: null
     };
@@ -49,11 +75,16 @@
     for (var j = 0; j < btns.length; j++) {
       btns[j].classList.toggle('on', btns[j].getAttribute('data-step') === step);
     }
+    var order = ['agree','capture','measure','profile','model'];
+    var idx = order.indexOf(step);
+    $('progressBar').style.width = (idx >= 0 ? (idx + 1) * 20 : 100) + '%';
+    $('stepHint').textContent = STEP_HINTS[step] || '';
+    saveDraft();
     window.scrollTo(0, 0);
     if (step === 'capture') onEnterCapture();
     if (step === 'measure') drawMeasure();
-    if (step === 'profile') drawProfile();
-    if (step === 'model') drawModel();
+    if (step === 'profile') { drawProfile(); autoProfile(); }
+    if (step === 'model') { autoProfile(); drawModel(); }
     if (step === 'saved') renderSaved();
   }
   document.querySelectorAll('#steps button').forEach(function (b) {
@@ -73,8 +104,11 @@
       state.profile = G.defaultProfile(newShape);
       state.traced = null;
     }
+    state.shapeLabel = $('fShapeLabel').value.trim();
     state.color = $('fColor').value || '#334155';
     state.refType = $('fRefType').value;
+    state.refLabel = $('fRefLabel').value.trim();
+    state.refWidthMm = $('fRefWidth').value ? Math.max(0, num($('fRefWidth').value, 0)) : null;
     state.refMm = Math.max(0.1, num($('fRefMm').value, 85.6));
     state.tolerance = Math.max(0.1, num($('fTol').value, 2));
     if ($('fW').value) state.widthMm = Math.max(1, num($('fW').value, state.widthMm));
@@ -83,9 +117,14 @@
   }
   function syncToForm() {
     $('fName').value = state.name || '';
-    $('fShape').value = state.shape;
+    $('fShape').value = SHAPE_LABELS[state.shape] ? state.shape : 'freeform';
+    $('fShapeLabel').value = state.shapeLabel || '';
+    $('shapeLabelWrap').hidden = state.shape !== 'freeform';
     $('fColor').value = state.color || '#334155';
     $('fRefType').value = state.refType;
+    $('fRefLabel').value = state.refLabel || '';
+    $('refLabelWrap').hidden = state.refType !== 'custom';
+    $('fRefWidth').value = state.refWidthMm == null ? '' : state.refWidthMm;
     $('fRefMm').value = state.refMm;
     $('fTol').value = state.tolerance;
     $('fW').value = state.widthMm;
@@ -96,10 +135,30 @@
   }
   $('fRefType').addEventListener('change', function () {
     var p = REF_PRESETS[this.value];
-    if (p) { $('fRefMm').value = p.mm; $('refHint').textContent = p.hint; }
+    if (p) {
+      $('fRefMm').value = p.mm;
+      if (p.widthMm) $('fRefWidth').value = p.widthMm;
+      $('refHint').textContent = p.hint;
+    }
+    $('refLabelWrap').hidden = this.value !== 'custom';
   });
   $('fShape').addEventListener('change', function () {
+    $('shapeLabelWrap').hidden = this.value !== 'freeform';
     syncFromForm(); drawProfile(); drawModel();
+  });
+  // Shape search: filter options, keep grouped select simple on old phones.
+  $('fShapeSearch').addEventListener('input', function () {
+    var q = this.value.trim().toLowerCase(), first = null;
+    Array.prototype.forEach.call($('fShape').options, function (o) {
+      var show = !q || o.textContent.toLowerCase().indexOf(q) >= 0;
+      o.hidden = !show;
+      if (show && !first) first = o;
+    });
+    if (q && first && $('fShape').selectedOptions[0] &&
+        $('fShape').selectedOptions[0].hidden) {
+      $('fShape').value = first.value;
+      $('fShape').dispatchEvent(new Event('change'));
+    }
   });
 
   /* ---------- camera permission (first, before Take photo) ---------- */
@@ -113,8 +172,7 @@
     updatePermUI();
     if (!granted) {
       $('permText').textContent =
-        'Camera permission denied. Take photo needs it on this phone. ' +
-        'Tap Allow camera to retry, open App settings to grant it, or use gallery photos.';
+        'Izin kamera ditolak. Tombol Ambil foto membutuhkannya di HP ini. Ketuk Izinkan kamera untuk coba lagi, buka Pengaturan aplikasi, atau pakai foto galeri.';
     }
   };
   function checkPermission() {
@@ -151,7 +209,7 @@
       box.hidden = false;
       if (permGranted === null) {
         $('permText').textContent =
-          'Camera permission first: allow it so Take photo returns your photo.';
+          'Izinkan kamera dulu ya, supaya foto yang kamu ambil bisa masuk ke aplikasi.';
       }
     }
     renderAngles();
@@ -176,22 +234,31 @@
     var grid = $('angleGrid');
     if (!grid) return;
     var done = 0, html = '';
+    var nextAngle = ANGLES.filter(function (a) { return !state.photos[a]; })[0];
     ANGLES.forEach(function (angle) {
       var ph = state.photos[angle];
       if (ph) done++;
-      html += '<div class="angle' + (ph ? ' done' : '') + '">' +
+      html += '<div class="angle' + (ph ? ' done' : '') +
+        (angle === nextAngle ? ' next' : '') + '">' +
         (ph ? '<img src="' + ph.dataUrl + '" alt="' + angle + ' photo">'
             : '<div class="ph">+</div>') +
-        '<b>' + angle + (ph ? ' &#10003;' : '') + '</b>' +
-        '<div class="q">' + (ph ? esc(ph.quality || '') : 'not captured') + '</div>' +
-        '<button type="button" data-take="' + angle + '"' +
+        '<b>' + ANGLE_LABELS[angle] + (ph ? ' &#10003;' : '') + '</b>' +
+        '<div class="q">' + (ph ? esc(ph.quality || '') :
+          (angle === 'Front' ? 'wajib untuk mengukur' : 'belum difoto')) + '</div>' +
+        '<button class="takeBtn" type="button" data-take="' + angle + '"' +
           (permGranted === false ? ' disabled' : '') + '>' +
-          (ph ? 'Retake photo' : 'Take photo') + '</button>' +
-        '<button type="button" data-gallery="' + angle + '">Gallery</button>' +
+          (ph ? '📷 Foto ulang' : '📷 Ambil foto') + '</button>' +
+        '<button type="button" data-gallery="' + angle + '">Pilih dari galeri</button>' +
         '</div>';
     });
     grid.innerHTML = html;
-    $('coverage').textContent = done + ' / 6';
+    $('coverage').textContent = done + ' / ' + ANGLES.length;
+    var nh = $('nextAngleHint');
+    if (nh) nh.textContent = nextAngle
+      ? (nextAngle === 'Front' ? 'Mulai dari foto Depan ya — itu yang dipakai mengukur.'
+         : 'Putar bendanya 45°, lalu foto ' + ANGLE_LABELS[nextAngle] +
+           '. Makin lengkap kelilingnya, makin mirip bentuk aslinya — atau langsung lanjut mengukur.')
+      : 'Semua sudut lengkap. Mantap, lanjut mengukur!';
     grid.querySelectorAll('[data-take]').forEach(function (b) {
       b.addEventListener('click', function () {
         if (permGranted !== true) {
@@ -224,7 +291,7 @@
     };
     img.onerror = function () {
       URL.revokeObjectURL(url);
-      alert('Could not read that photo. Try again.');
+      alert('Foto itu nggak bisa dibaca. Coba foto lain ya.');
     };
     img.src = url;
   }
@@ -245,7 +312,11 @@
       width: w, height: h,
       blur: q.blur, exposure: q.exposure, quality: q.label
     };
-    if (angle === 'Front') { taps = []; state.traced = null; skinCache = null; }
+    if (angle === 'Front') { taps = []; state.traced = null; state.manualProfile = false; skinCache = null; }
+    if (angle === 'Left' || angle === 'Right') state.profileDepth = null;
+    if (state.silhouettes) delete state.silhouettes[angle];
+    if (angle === 'Top') { state.footprint = null; state.footprintKey = null; }
+    skinCache = null;
     renderAngles();
   }
 
@@ -257,7 +328,7 @@
     ctx.drawImage(canvas, 0, 0, c.width, c.height);
     var d;
     try { d = ctx.getImageData(0, 0, c.width, c.height).data; }
-    catch (e) { return { blur: 0, exposure: 0, label: 'quality n/a' }; }
+    catch (e) { return { blur: 0, exposure: 0, label: 'kualitas tidak terbaca' }; }
     var gray = new Float32Array(c.width * c.height);
     var sum = 0, clipped = 0, i;
     for (i = 0; i < gray.length; i++) {
@@ -282,9 +353,10 @@
     var blurScore = clamp(Math.round(Math.log10(lapVar + 1) * 33), 0, 100);
     var clipPct = clipped / gray.length * 100;
     var expScore = clamp(Math.round(100 - Math.abs(mean - 128) * 0.45 - clipPct * 0.8), 0, 100);
-    var label = 'sharp ' + blurScore + ' · light ' + expScore +
-      (blurScore < 35 ? ' · blurry, retake' : '') +
-      (expScore < 40 ? ' · poor light' : '');
+    var label = 'tajam ' + blurScore + ' · cahaya ' + expScore +
+      (blurScore < 35 ? ' · agak blur, foto ulang lebih baik' : '') +
+      (expScore < 40 ? ' · cahaya kurang' : '') +
+      (blurScore >= 35 && expScore >= 40 ? ' · bagus ✓' : '');
     return { blur: blurScore, exposure: expScore, label: label };
   }
 
@@ -294,10 +366,10 @@
     if (liveStream) { stopLive(); return; }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       $('liveStatus').textContent =
-        'Live preview unavailable: getUserMedia missing. Use Take photo.';
+        'Pratinjau langsung tidak tersedia di sini. Pakai Ambil foto saja.';
       return;
     }
-    $('liveStatus').textContent = 'Starting live preview...';
+    $('liveStatus').textContent = 'Menyalakan pratinjau...';
     navigator.mediaDevices.getUserMedia({
       video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
       audio: false
@@ -306,15 +378,13 @@
       var v = $('liveVideo');
       v.srcObject = stream; v.hidden = false;
       v.play();
-      $('btnLive').textContent = 'Stop live preview';
+      $('btnLive').textContent = 'Matikan pratinjau';
       $('btnSnap').hidden = false;
       permGranted = true; updatePermUI();
-      $('liveStatus').textContent = 'LIVE PREVIEW: PASS — guidance only; Take photo for measuring.';
+      $('liveStatus').textContent = 'Pratinjau jalan ✓ Ini hanya panduan — untuk mengukur tetap pakai Ambil foto.';
     }).catch(function (err) {
-      $('liveStatus').textContent = 'LIVE PREVIEW: FAIL — ' +
-        (err && err.name ? err.name : 'Error') + ': ' +
-        (err && err.message ? err.message : err) +
-        ' — falling back to Take photo.';
+      $('liveStatus').textContent = 'Pratinjau tidak bisa jalan (' +
+        (err && err.name ? err.name : 'error') + '). Nggak apa-apa, pakai Ambil foto saja.';
       if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) {
         permGranted = false; updatePermUI();
       }
@@ -325,9 +395,9 @@
     liveStream = null;
     $('liveVideo').hidden = true;
     $('liveVideo').srcObject = null;
-    $('btnLive').textContent = 'Start live preview';
+    $('btnLive').textContent = 'Nyalakan pratinjau';
     $('btnSnap').hidden = true;
-    $('liveStatus').textContent = 'Live preview off. Take photo is recommended for measuring.';
+    $('liveStatus').textContent = 'Pratinjau mati. Untuk mengukur, Ambil foto paling bagus.';
   }
   $('btnSnap').addEventListener('click', function () {
     var v = $('liveVideo');
@@ -340,15 +410,15 @@
       // Snap into the first missing angle, else Front.
       var target = ANGLES.filter(function (a) { return !state.photos[a]; })[0] || 'Front';
       storePhoto(target, img);
-      $('liveStatus').textContent = 'Snapped frame saved as ' + target + ' photo.';
+      $('liveStatus').textContent = 'Gambar tersimpan sebagai foto ' + ANGLE_LABELS[target] + '.';
     };
     img.src = c.toDataURL('image/jpeg', 0.9);
   });
 
   /* ---------- measure: tap-to-measure ---------- */
   var taps = []; // up to 6 points in canvas coords
-  var TAP_LABELS = ['reference start', 'reference end', 'width left',
-    'width right', 'object top', 'object bottom'];
+  var TAP_LABELS = ['ujung kiri stiker/pembanding', 'ujung kanan stiker/pembanding',
+    'sisi kiri benda', 'sisi kanan benda', 'ujung atas benda', 'ujung bawah benda'];
   var measureImg = null, measureImgKey = '';
   function loadPhotoImage(angle, cb) {
     var ph = state.photos[angle];
@@ -370,9 +440,9 @@
     var ph = state.photos.Front;
     if (!ph) {
       ctx.fillStyle = '#64748b'; ctx.font = '15px sans-serif'; ctx.textAlign = 'center';
-      ctx.fillText('No front photo yet', canvas.width / 2, canvas.height / 2);
+      ctx.fillText('Belum ada foto Depan', canvas.width / 2, canvas.height / 2);
       $('tapStatus').textContent =
-        'No front photo yet — capture one first, or type dimensions below.';
+        'Belum ada foto Depan — ambil dulu di langkah Foto, atau ketik P × L × T di bawah.';
       return;
     }
     var key = ph.dataUrl.length + ':' + ph.width;
@@ -417,16 +487,16 @@
   function updateTapStatus() {
     var el = $('tapStatus');
     if (taps.length < 6) {
-      el.textContent = 'Tap ' + (taps.length + 1) + ' of 6: ' + TAP_LABELS[taps.length] + '.';
+      el.textContent = 'Ketuk titik ' + (taps.length + 1) + ' dari 6: ' + TAP_LABELS[taps.length] + '.';
     } else {
-      el.textContent = 'All 6 taps done. Apply, or clear to redo.';
+      el.textContent = '6 titik selesai ✓ Tekan “Pakai hasil titik ini”, atau batalkan titik terakhir kalau meleset.';
     }
     var r = tapResults();
     if (r) {
-      $('measureResult').textContent = 'Tap scale: ' + r.mmPerPx.toFixed(3) +
-        ' mm/px' +
-        (r.widthMm ? ' · width ≈ ' + r.widthMm.toFixed(1) + ' mm' : '') +
-        (r.heightMm ? ' · height ≈ ' + r.heightMm.toFixed(1) + ' mm' : '');
+      $('measureResult').textContent = 'Perkiraan sementara: ' +
+        (r.widthMm ? 'P ≈ ' + r.widthMm.toFixed(1) + ' mm' : '') +
+        (r.widthMm && r.heightMm ? ' · ' : '') +
+        (r.heightMm ? 'T ≈ ' + r.heightMm.toFixed(1) + ' mm' : '');
     }
   }
   function canvasPoint(canvas, ev) {
@@ -443,6 +513,71 @@
     taps.push(canvasPoint(this, ev));
     drawMeasure();
   });
+  $('btnStickerDetect').addEventListener('click', function () {
+    if (!state.photos.Front) {
+      $('measureResult').textContent = 'Ambil foto Depan dulu ya, stikernya harus terlihat.';
+      return;
+    }
+    loadPhotoImage('Front', function (img) {
+      if (!img) return;
+      var W = 240, H = Math.max(1, Math.round(W * img.naturalHeight / img.naturalWidth));
+      var c = document.createElement('canvas'); c.width = W; c.height = H;
+      var ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0, W, H);
+      var data;
+      try { data = ctx.getImageData(0, 0, W, H).data; } catch (e) { return; }
+      // Sticker = strongly saturated patch (colour very different from object).
+      var mask = new Uint8Array(W * H), i, x, y;
+      for (i = 0; i < W * H; i++) {
+        var r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2];
+        var mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+        if (mx - mn > 70 && mx > 60) mask[i] = 1;
+      }
+      // Largest connected saturated component.
+      var seen = new Uint8Array(W * H), best = null;
+      for (i = 0; i < W * H; i++) {
+        if (!mask[i] || seen[i]) continue;
+        var stack = [i]; seen[i] = 1;
+        var n = 0, minX = W, maxX = 0, minY = H, maxY = 0;
+        while (stack.length) {
+          var cur = stack.pop(); n++;
+          x = cur % W; y = (cur / W) | 0;
+          if (x < minX) minX = x; if (x > maxX) maxX = x;
+          if (y < minY) minY = y; if (y > maxY) maxY = y;
+          [[1,0],[-1,0],[0,1],[0,-1]].forEach(function (d) {
+            var nx = x + d[0], ny = y + d[1];
+            if (nx < 0 || ny < 0 || nx >= W || ny >= H) return;
+            var ni = ny * W + nx;
+            if (mask[ni] && !seen[ni]) { seen[ni] = 1; stack.push(ni); }
+          });
+        }
+        if (!best || n > best.n) best = { n: n, minX: minX, maxX: maxX, minY: minY, maxY: maxY };
+      }
+      var bw = best ? best.maxX - best.minX : 0, bh = best ? best.maxY - best.minY : 0;
+      var fill = best && bw > 0 && bh > 0 ? best.n / (bw * bh) : 0;
+      if (!best || best.n < 80 || bw < 12 || fill < 0.45) {
+        $('measureResult').textContent =
+          'Stiker belum terdeteksi otomatis. Pakai stiker warna mencolok yang beda jauh dari benda, atau ketuk manual kedua ujung stikernya.';
+        return;
+      }
+      // Map long edge into measure-canvas coordinates as taps 1-2.
+      var canvas = $('measureCanvas');
+      var rect = containRect(canvas.width, canvas.height, img.naturalWidth, img.naturalHeight);
+      function toCanvas(px, py) {
+        return { x: rect.x + px / W * rect.w, y: rect.y + py / H * rect.h };
+      }
+      var cy = (best.minY + best.maxY) / 2, cx = (best.minX + best.maxX) / 2;
+      taps = bw >= bh
+        ? [toCanvas(best.minX, cy), toCanvas(best.maxX, cy)]
+        : [toCanvas(cx, best.minY), toCanvas(cx, best.maxY)];
+      drawMeasure();
+      $('measureResult').textContent =
+        'Stiker terdeteksi ✓ Titik 1-2 terpasang di ujung panjang stiker (' +
+        state.refMm + ' mm). Lanjut ketuk sisi kiri-kanan lalu atas-bawah benda.';
+    });
+  });
+  $('btnTapUndo').addEventListener('click', function () {
+    taps.pop(); drawMeasure();
+  });
   $('btnTapClear').addEventListener('click', function () {
     taps = []; $('measureResult').textContent = ''; drawMeasure();
   });
@@ -451,7 +586,7 @@
     var r = tapResults();
     if (!r || (!r.widthMm && !r.heightMm)) {
       $('measureResult').textContent =
-        'Tap at least the reference ends plus width or height ends first.';
+        'Ketuk dulu kedua ujung pembanding, lalu sisi kiri-kanan atau atas-bawah benda.';
       return;
     }
     if (r.widthMm) {
@@ -462,8 +597,8 @@
     }
     if (r.heightMm) state.heightMm = Math.round(r.heightMm * 10) / 10;
     syncToForm();
-    $('measureResult').textContent = 'Applied: ' + state.widthMm + ' × ' +
-      state.depthMm + ' × ' + state.heightMm + ' mm (edit typed values to override).';
+    $('measureResult').textContent = 'Dipakai: P ' + state.widthMm + ' × L ' +
+      state.depthMm + ' × T ' + state.heightMm + ' mm. Boleh kamu ubah manual kalau punya ukuran persis.';
   });
 
   /* ---------- profile: trace, drag, typed ---------- */
@@ -548,14 +683,15 @@
   function updateProfileStatus() {
     var el = $('profileStatus');
     var parts = [];
-    parts.push(state.profile.length + ' profile points · shape ' + state.shape);
+    var hullCount = Object.keys(state.silhouettes || {}).length;
+    if (hullCount >= 2) parts.push('bentuk digabung dari ' + hullCount + ' sudut foto');
+    parts.push((state.manualProfile ? 'Titik kuning: geseranmu' : 'Titik kuning: otomatis dari foto') + ' · Bentuk: ' + (state.shapeLabel || SHAPE_LABELS[state.shape] || state.shape) + ' · ' + state.profile.length + ' titik bentuk');
     var fe = fitErrorPct();
-    if (fe !== null) parts.push('silhouette fit error ' + fe.toFixed(1) + '%');
+    if (fe !== null) parts.push('beda dari siluet foto ' + fe.toFixed(1) + '% (makin kecil makin nempel)');
     if (state.traced && state.traced.angled) {
-      parts.push('WARNING: photo looks angled — retake straight-on at object ' +
-        'height, further back with zoom if possible, before trusting this profile');
+      parts.push('⚠ Foto terlihat miring — foto ulang lurus sejajar tinggi benda, agak jauh lalu zoom, sebelum percaya bentuk ini');
     }
-    if (!state.photos.Front) parts.push('no front photo: drag points or type measurements');
+    if (!state.photos.Front) parts.push('belum ada foto Depan: geser titik kuning atau isi ukuran detail');
     el.textContent = parts.join(' · ');
   }
   function profilePointer(canvas, ev, isDown) {
@@ -569,7 +705,7 @@
         var d = dist(pt, xy);
         if (d < best) { best = d; dragIdx = i; }
       });
-      if (dragIdx >= 0) state.profile = prof;
+      if (dragIdx >= 0) { state.profile = prof; state.manualProfile = true; }
     }
     if (dragIdx >= 0) {
       var p = profilePlot(canvas);
@@ -598,10 +734,10 @@
     canvas.addEventListener('touchend', function () { dragIdx = -1; drawProfile(); });
   })();
 
-  function tracePhoto(angle) {
+  function tracePhoto(angle, done) {
     var ph = state.photos[angle];
     if (!ph) {
-      $('profileStatus').textContent = 'No ' + angle + ' photo to trace — capture one first.';
+      $('profileStatus').textContent = 'Belum ada foto ' + ANGLE_LABELS[angle] + ' — ambil dulu di langkah Foto ya.';
       return;
     }
     loadPhotoImage(angle, function (img) {
@@ -615,23 +751,47 @@
       var data;
       try { data = ctx.getImageData(0, 0, W, H).data; }
       catch (e) {
-        $('profileStatus').textContent = 'Trace failed: could not read photo pixels.';
+        $('profileStatus').textContent = 'Gagal membaca foto. Coba foto ulang ya.';
         return;
       }
-      // Background colour from corners.
       function px(x, y) {
         var i = (y * W + x) * 4;
         return [data[i], data[i + 1], data[i + 2]];
       }
-      var corners = [px(2, 2), px(W - 3, 2), px(2, H - 3), px(W - 3, H - 3)];
+      // Background model from the whole border, then flood-fill it:
+      // foreground is whatever the border flood cannot reach. This
+      // survives gradients/shadows far better than a fixed threshold.
+      var border = [], bx, by;
+      for (bx = 0; bx < W; bx += 4) { border.push(px(bx, 1)); border.push(px(bx, H - 2)); }
+      for (by = 0; by < H; by += 4) { border.push(px(1, by)); border.push(px(W - 2, by)); }
       var bg = [0, 1, 2].map(function (k) {
-        return corners.reduce(function (s, c2) { return s + c2[k]; }, 0) / 4;
+        return border.reduce(function (sum, c2) { return sum + c2[k]; }, 0) / border.length;
       });
-      function isFg(x, y) {
+      var bgVar = border.reduce(function (sum, c2) {
+        return sum + Math.abs(c2[0] - bg[0]) + Math.abs(c2[1] - bg[1]) +
+          Math.abs(c2[2] - bg[2]);
+      }, 0) / border.length;
+      var bgTol = clamp(bgVar * 2.2, 42, 130);
+      function bgLike(x, y) {
         var p = px(x, y);
-        var d = Math.abs(p[0] - bg[0]) + Math.abs(p[1] - bg[1]) + Math.abs(p[2] - bg[2]);
-        return d > 70;
+        return Math.abs(p[0] - bg[0]) + Math.abs(p[1] - bg[1]) +
+          Math.abs(p[2] - bg[2]) <= bgTol;
       }
+      var reached = new Uint8Array(W * H), stack = [];
+      function seed(x, y) {
+        var i = y * W + x;
+        if (!reached[i] && bgLike(x, y)) { reached[i] = 1; stack.push(i); }
+      }
+      for (bx = 0; bx < W; bx++) { seed(bx, 0); seed(bx, H - 1); }
+      for (by = 0; by < H; by++) { seed(0, by); seed(W - 1, by); }
+      while (stack.length) {
+        var cur = stack.pop(), cx2 = cur % W, cy2 = (cur / W) | 0;
+        if (cx2 > 0) seed(cx2 - 1, cy2);
+        if (cx2 < W - 1) seed(cx2 + 1, cy2);
+        if (cy2 > 0) seed(cx2, cy2 - 1);
+        if (cy2 < H - 1) seed(cx2, cy2 + 1);
+      }
+      function isFg(x, y) { return !reached[y * W + x]; }
       var rows = [], minY = H, maxY = -1, x, y;
       for (y = 0; y < H; y++) {
         var minX = W, maxX = -1, count = 0;
@@ -647,8 +807,34 @@
       }
       if (maxY <= minY) {
         $('profileStatus').textContent =
-          'Trace found no clear silhouette — use a plain contrasting background, ' +
-          'or drag points / type measurements.';
+          'Bentuk benda belum ketemu jelas di foto. Pakai latar polos yang warnanya beda jauh dari benda, atau geser titik kuning manual.';
+        return;
+      }
+      if (angle === 'Top') {
+        // Footprint: radial extent of the top silhouette in 36 directions.
+        var fcx = 0, fcy = 0, fn = 0, fx, fy;
+        for (fy = 0; fy < H; fy++) for (fx = 0; fx < W; fx++) {
+          if (isFg(fx, fy)) { fcx += fx; fcy += fy; fn++; }
+        }
+        if (fn > 50) {
+          fcx /= fn; fcy /= fn;
+          var bins = new Array(36).fill(0);
+          for (fy = 0; fy < H; fy++) for (fx = 0; fx < W; fx++) {
+            if (!isFg(fx, fy)) continue;
+            var dx = fx - fcx, dy = fy - fcy;
+            var ang = Math.atan2(dx, -dy); // 0 = up in photo
+            var bin = ((Math.round(ang / (Math.PI * 2) * 36) % 36) + 36) % 36;
+            var rr = Math.sqrt(dx * dx + dy * dy);
+            if (rr > bins[bin]) bins[bin] = rr;
+          }
+          var bmax = Math.max.apply(null, bins) || 1;
+          state.footprint = bins.map(function (v) {
+            return clamp(v / bmax, 0.15, 1);
+          });
+          state.footprintKey = ph.dataUrl.length + ':' + ph.width;
+        }
+        drawProfile();
+        if (done) done(true);
         return;
       }
       var maxHalf = 0, centres = [];
@@ -672,12 +858,60 @@
         return a.reduce(function (s, c2) { return s + c2.cx; }, 0) / Math.max(1, a.length);
       }
       var angled = Math.abs(avgCx(topC) - avgCx(botC)) > W * 0.06;
-      state.traced = { points: points, angled: angled, angle: angle };
-      state.profile = points.map(function (q) { return { h: q.h, r: q.r }; });
+      // Smooth radii (median of neighbours) so yellow points sit clean.
+      points = points.map(function (q, i) {
+        var a = points[Math.max(0, i - 1)].r, b = q.r,
+            c = points[Math.min(points.length - 1, i + 1)].r;
+        return { h: q.h, r: [a, b, c].sort(function (x, y) { return x - y; })[1] };
+      });
+      var key = ph.dataUrl.length + ':' + ph.width;
+      if (ANGLE_THETA[angle] !== undefined) {
+        state.silhouettes = state.silhouettes || {};
+        state.silhouettes[angle] = {
+          points: points.map(function (q) { return { h: q.h, r: q.r }; }),
+          photoKey: key, angled: angled
+        };
+      }
+      if (angle === 'Front') {
+        state.traced = { points: points, angled: angled, angle: angle, photoKey: key };
+        if (!state.manualProfile) {
+          state.profile = points.map(function (q) { return { h: q.h, r: q.r }; });
+        }
+      } else {
+        // Side silhouette = depth profile (visual-hull fusion).
+        state.profileDepth = points.map(function (q) { return { h: q.h, r: q.r }; });
+        state.sideTraced = { angled: angled, photoKey: key };
+      }
       drawProfile();
+      if (done) done(true);
     });
   }
-  $('btnTrace').addEventListener('click', function () { tracePhoto('Front'); });
+  // Yellow points are automatic: front silhouette -> profile,
+  // side silhouette -> depth profile. Manual drag always wins after.
+  function autoProfile() {
+    var front = state.photos.Front;
+    if (front && !state.manualProfile) {
+      var key = front.dataUrl.length + ':' + front.width;
+      if (!state.traced || state.traced.photoKey !== key) tracePhoto('Front');
+    }
+    var sideAngle = state.photos.Left ? 'Left' : (state.photos.Right ? 'Right' : null);
+    if (sideAngle && !state.profileDepth) tracePhoto(sideAngle);
+    // Trace every orbit photo not yet fused into the visual hull.
+    if (state.photos.Top) {
+      var tkey = state.photos.Top.dataUrl.length + ':' + state.photos.Top.width;
+      if (!state.footprint || state.footprintKey !== tkey) tracePhoto('Top');
+    }
+    Object.keys(ANGLE_THETA).forEach(function (angle) {
+      var ph = state.photos[angle];
+      if (!ph) return;
+      var key = ph.dataUrl.length + ':' + ph.width;
+      var sil = state.silhouettes && state.silhouettes[angle];
+      if (!sil || sil.photoKey !== key) tracePhoto(angle);
+    });
+  }
+  $('btnTrace').addEventListener('click', function () {
+    state.manualProfile = false; tracePhoto('Front');
+  });
   $('btnTraceSide').addEventListener('click', function () {
     tracePhoto(state.photos.Left ? 'Left' : 'Right');
   });
@@ -719,7 +953,7 @@
     syncToForm();
     drawProfile();
     $('profileStatus').textContent =
-      'Typed profile applied (typed values win over trace). ' + $('profileStatus').textContent;
+      'Ukuran detail dipakai ✓ (angka ketikan menang dari hasil foto). ' + $('profileStatus').textContent;
   });
 
   /* ---------- model renderer (canvas software, Lite-friendly) ---------- */
@@ -729,26 +963,40 @@
     syncFromForm();
     return G.buildMesh({
       shape: state.shape, widthMm: state.widthMm, depthMm: state.depthMm,
-      heightMm: state.heightMm, profile: state.profile, segments: segments
+      heightMm: state.heightMm, profile: state.profile,
+      profileDepth: state.profileDepth,
+      silhouettes: Object.keys(state.silhouettes || {}).map(function (angle) {
+        return { theta: ANGLE_THETA[angle],
+                 points: state.silhouettes[angle].points };
+      }),
+      footprint: state.footprint, segments: segments
     });
   }
   function skinSampler(cb) {
     if (skinCache) { cb(skinCache); return; }
-    if (!state.photos.Front) { cb(null); return; }
-    loadPhotoImage('Front', function (img) {
-      if (!img) { cb(null); return; }
-      var s = 96;
-      var c = document.createElement('canvas');
-      c.width = s; c.height = s;
-      var ctx = c.getContext('2d');
-      // Centre-crop square: object roughly fills front photo centre.
-      var side = Math.min(img.naturalWidth, img.naturalHeight);
-      ctx.drawImage(img, (img.naturalWidth - side) / 2,
-        (img.naturalHeight - side) / 2, side, side, 0, 0, s, s);
-      try {
-        skinCache = { data: ctx.getImageData(0, 0, s, s).data, size: s };
-      } catch (e) { skinCache = null; }
-      cb(skinCache);
+    // Colour from up to 4 sides: Front u=.5, Right u=.25, Back u=0, Left u=.75
+    var views = [['Front', 0.5], ['Right', 0.25], ['Back', 0], ['Left', 0.75]]
+      .filter(function (v) { return state.photos[v[0]]; });
+    if (!views.length) { cb(null); return; }
+    var out = {}, left = views.length;
+    views.forEach(function (v) {
+      loadPhotoImage(v[0], function (img) {
+        if (img) {
+          var sz = 96, c = document.createElement('canvas');
+          c.width = sz; c.height = sz;
+          var side = Math.min(img.naturalWidth, img.naturalHeight);
+          c.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2,
+            (img.naturalHeight - side) / 2, side, side, 0, 0, sz, sz);
+          try {
+            out[v[0]] = { data: c.getContext('2d').getImageData(0, 0, sz, sz).data,
+                          size: sz, u: v[1] };
+          } catch (e) { /* skip view */ }
+        }
+        if (--left === 0) {
+          skinCache = Object.keys(out).length ? out : null;
+          cb(skinCache);
+        }
+      });
     });
   }
   function shadeColor(rgb, f) {
@@ -818,11 +1066,21 @@
         if (useSkin && skin) {
           var u = (uv[a * 2] + uv[b * 2] + uv[c * 2]) / 3;
           var v = (uv[a * 2 + 1] + uv[b * 2 + 1] + uv[c * 2 + 1]) / 3;
-          // Front of object is u=0.5; map u 0.25..0.75 across photo width.
-          var su = clamp((u - 0.25) * 2, 0, 0.999);
-          var sv = clamp(1 - v, 0, 0.999);
-          var si = ((sv * skin.size | 0) * skin.size + (su * skin.size | 0)) * 4;
-          base = [skin.data[si] / 255, skin.data[si + 1] / 255, skin.data[si + 2] / 255];
+          // Pick the nearest photographed side, sample across its width.
+          var best = null, bestD = 9;
+          Object.keys(skin).forEach(function (k) {
+            var d = Math.abs(u - skin[k].u);
+            d = Math.min(d, 1 - d);
+            if (d < bestD) { bestD = d; best = skin[k]; }
+          });
+          if (best) {
+            var du = u - best.u;
+            if (du > 0.5) du -= 1; if (du < -0.5) du += 1;
+            var su = clamp(0.5 + du * 2, 0, 0.999);
+            var sv = clamp(1 - v, 0, 0.999);
+            var si = ((sv * best.size | 0) * best.size + (su * best.size | 0)) * 4;
+            base = [best.data[si] / 255, best.data[si + 1] / 255, best.data[si + 2] / 255];
+          }
         }
         faces.push({
           pts: [pa, pb, pc], z: (pa.z + pb.z + pc.z) / 3,
@@ -879,12 +1137,12 @@
         ctx.fillStyle = '#67e8f9';
         var rp = project(state.widthMm / 2 + gap + refMm / 2,
           -state.heightMm / 2 + refMm, 0);
-        ctx.fillText('ref ' + refMm + ' mm', rp.x, rp.y - 8);
+        ctx.fillText('pembanding ' + refMm + ' mm', rp.x, rp.y - 8);
       }
     }
-    $('modelDims').textContent = 'Exact agreed size: ' + state.widthMm + ' × ' +
-      state.depthMm + ' × ' + state.heightMm + ' mm · ' +
-      (mesh.indices.length / 3) + ' triangles' + (lite ? ' (Lite)' : '') + '.';
+    $('modelDims').textContent = 'Ukuran akhir P ' + state.widthMm + ' × L ' +
+      state.depthMm + ' × T ' + state.heightMm + ' mm · ' +
+      (mesh.indices.length / 3) + ' segitiga' + (lite ? ' (mode ringan)' : '') + '.';
   }
   (function bindModelDrag() {
     var canvas = $('modelCanvas');
@@ -925,7 +1183,7 @@
     var model = num($('vModel').value, NaN);
     var el = $('validateResult');
     if (!(real > 0) || !(model > 0)) {
-      el.textContent = 'Enter real and model measurements in mm.';
+      el.textContent = 'Isi ukuran asli dan ukuran model dalam mm dulu ya.';
       return;
     }
     var err = Math.abs(model - real) / real * 100;
@@ -935,9 +1193,9 @@
       errorPct: Math.round(err * 100) / 100, pass: pass
     };
     el.innerHTML = (state.check.label ? esc(state.check.label) + ': ' : '') +
-      'real ' + real + ' mm vs model ' + model + ' mm — error ' +
-      err.toFixed(2) + '% vs tolerance ' + state.tolerance + '%: ' +
-      (pass ? '<span class="pass">PASS</span>' : '<span class="fail">FAIL</span>');
+      'asli ' + real + ' mm vs model ' + model + ' mm — beda ' +
+      err.toFixed(2) + '% (toleransi ' + state.tolerance + '%): ' +
+      (pass ? '<span class="pass">LULUS ✓</span>' : '<span class="fail">BELUM LULUS — cek lagi ukurannya</span>');
   });
 
   /* ---------- saved scans: IndexedDB + localStorage fallback ---------- */
@@ -1006,22 +1264,21 @@
     var now = new Date().toISOString();
     if (!state.id) { state.id = 'scan-' + Date.now(); state.createdAt = now; }
     state.updatedAt = now;
-    if (!state.name) state.name = 'Untitled scan';
+    if (!state.name) state.name = 'Scan tanpa nama';
     var copy = JSON.parse(JSON.stringify(state));
     storagePut(copy, function (ok) {
       $('saveStatus').textContent = ok
-        ? 'Saved "' + state.name + '" on this phone (' +
-          Object.keys(state.photos).length + ' photos, profile ' +
-          state.profile.length + ' pts).'
-        : 'Save failed: storage full or unavailable. Export JSON as backup.';
+        ? 'Tersimpan ✓ "' + state.name + '" di HP ini (' +
+          Object.keys(state.photos).length + ' foto).'
+        : 'Gagal menyimpan: penyimpanan penuh. Ekspor JSON sebagai cadangan ya.';
     });
   });
   function renderSaved() {
     var list = $('savedList');
-    list.innerHTML = '<p class="hint">Loading...</p>';
+    list.innerHTML = '<p class="hint">Memuat...</p>';
     storageAll(function (all) {
       if (!all.length) {
-        list.innerHTML = '<p class="hint">No saved scans yet.</p>';
+        list.innerHTML = '<p class="hint">Belum ada scan tersimpan. Selesaikan satu scan lalu tekan Simpan di langkah Hasil.</p>';
         return;
       }
       all.sort(function (a, b) {
@@ -1034,17 +1291,17 @@
         var front = scan.photos && scan.photos.Front;
         div.innerHTML =
           (front ? '<img src="' + front.dataUrl + '" alt="">' : '') +
-          '<div class="meta"><b>' + esc(scan.name || 'Untitled') + '</b><br>' +
-          esc(scan.shape) + ' · ' + scan.widthMm + ' × ' + scan.depthMm + ' × ' +
-          scan.heightMm + ' mm · ref ' + scan.refMm + ' mm<br>' +
-          Object.keys(scan.photos || {}).length + ' photos · profile ' +
-          (scan.profile ? scan.profile.length : 0) + ' pts' +
+          '<div class="meta"><b>' + esc(scan.name || 'Tanpa nama') + '</b><br>' +
+          esc(scan.shapeLabel || SHAPE_LABELS[scan.shape] || scan.shape) + ' · P ' + scan.widthMm + ' × ' + scan.depthMm + ' × T ' +
+          scan.heightMm + ' mm · pembanding ' + scan.refMm + ' mm<br>' +
+          Object.keys(scan.photos || {}).length + ' foto · ' +
+          (scan.profile ? scan.profile.length : 0) + ' titik bentuk' +
           (scan.check && scan.check.pass !== null && scan.check.pass !== undefined
-            ? ' · check ' + (scan.check.pass ? 'PASS' : 'FAIL') +
+            ? ' · cek ' + (scan.check.pass ? 'LULUS ✓' : 'belum lulus') +
               ' (' + scan.check.errorPct + '%)' : '') +
           '<br>' + esc(String(scan.updatedAt || '').slice(0, 10)) + '</div>';
         var openBtn = document.createElement('button');
-        openBtn.type = 'button'; openBtn.textContent = 'Open';
+        openBtn.type = 'button'; openBtn.textContent = 'Buka';
         openBtn.addEventListener('click', function () {
           state = Object.assign(freshState(), JSON.parse(JSON.stringify(scan)));
           taps = []; skinCache = null; measureImg = null; profileImg = null;
@@ -1052,9 +1309,9 @@
           goto('profile');
         });
         var delBtn = document.createElement('button');
-        delBtn.type = 'button'; delBtn.textContent = 'Delete';
+        delBtn.type = 'button'; delBtn.textContent = 'Hapus';
         delBtn.addEventListener('click', function () {
-          if (!confirm('Delete saved scan "' + (scan.name || 'Untitled') + '"?')) return;
+          if (!confirm('Hapus scan "' + (scan.name || 'Tanpa nama') + '"? Ini tidak bisa dibatalkan.')) return;
           storageDelete(scan.id, renderSaved);
         });
         div.appendChild(openBtn);
@@ -1080,7 +1337,7 @@
         $('exportStatus').textContent = String(result || ('Saved ' + filename));
         return;
       } catch (e) {
-        $('exportStatus').textContent = 'Native save failed (' + e + '), trying download...';
+        $('exportStatus').textContent = 'Simpan langsung gagal, mencoba cara unduh...';
       }
     }
     var blob = new Blob([bytes], { type: mime });
@@ -1091,15 +1348,15 @@
     setTimeout(function () {
       URL.revokeObjectURL(url); a.remove();
     }, 4000);
-    $('exportStatus').textContent = 'Exported ' + filename + ' (' + bytes.length + ' bytes).';
+    $('exportStatus').textContent = 'Terunduh ✓ ' + filename + ' (' + bytes.length + ' bytes).';
   }
   function exportReport(mesh) {
     var bb = G.bbox(mesh);
     return {
-      app: '3D Scanner', version: '0.2.0',
+      app: '3D Scanner', version: '0.3.0',
       method: 'profile-traced parametric reconstruction (not full photogrammetry)',
-      name: state.name, shape: state.shape, color: state.color,
-      reference: { type: state.refType, agreedMm: state.refMm, tolerancePct: state.tolerance },
+      name: state.name, shape: state.shape, shapeLabel: state.shapeLabel || SHAPE_LABELS[state.shape] || state.shape, color: state.color,
+      reference: { type: state.refType, label: state.refLabel || null, agreedMm: state.refMm, widthMm: state.refWidthMm, tolerancePct: state.tolerance },
       dimensionsMm: {
         width: state.widthMm, depth: state.depthMm, height: state.heightMm
       },
@@ -1140,16 +1397,41 @@
             new TextEncoder().encode(JSON.stringify(exportReport(mesh), null, 2)));
         }
       } catch (e) {
-        $('exportStatus').textContent = 'Export failed: ' + (e && e.message ? e.message : e);
+        $('exportStatus').textContent = 'Ekspor gagal: ' + (e && e.message ? e.message : e);
       }
     });
   });
 
+  /* ---------- draft autosave: jangan sampai kerja hilang ---------- */
+  var draftTimer = null;
+  function saveDraft() {
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(function () {
+      try {
+        syncFromForm();
+        localStorage.setItem('scanner3d-draft', JSON.stringify(state));
+      } catch (e) { /* foto besar bisa melebihi kuota; abaikan */ }
+    }, 400);
+  }
+  document.addEventListener('input', saveDraft);
+  $('btnNewScan').addEventListener('click', function () {
+    if (!confirm('Mulai scan baru? Scan yang belum disimpan akan diganti.')) return;
+    state = freshState(); taps = []; skinCache = null;
+    measureImg = null; profileImg = null;
+    try { localStorage.removeItem('scanner3d-draft'); } catch (e) {}
+    syncToForm(); goto('agree');
+  });
+
   /* ---------- init ---------- */
+  try {
+    var draft = JSON.parse(localStorage.getItem('scanner3d-draft') || 'null');
+    if (draft && (draft.name || Object.keys(draft.photos || {}).length)) {
+      state = Object.assign(freshState(), draft);
+    }
+  } catch (e) { /* draft rusak: mulai bersih */ }
   syncToForm();
+  $('progressBar').style.width = '20%';
+  $('stepHint').textContent = STEP_HINTS.agree;
   checkPermission();
-  $('diagLine').textContent = 'origin ' + location.origin +
-    ' · secure ' + window.isSecureContext +
-    ' · getUserMedia ' + !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) +
-    ' · v0.2.0';
+  $('diagLine').textContent = 'Mode offline siap · v0.3.0';
 })();

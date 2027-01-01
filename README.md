@@ -6,8 +6,8 @@ Camera-based 3D object scanner (Android). Public repo:
 First release tag: **`v0.1.0-spike`** (tag pattern `vX.Y.Z`) — a camera
 spike proving the capture paths outside the Muse Space embed, where
 `getUserMedia` is rejected because the Space runs from an opaque (`null`)
-origin. Current version: **`0.2.0`** (versionCode 2), the full scanner;
-suggested next tag **`v0.2.0`** after `v0.1.0-spike`.
+origin. Current version: **`0.3.0`** (versionCode 3), the user-friendly release;
+suggested next tag **`v0.3.0`**.
 
 ## Spike test results (v0.1.0-spike)
 
@@ -21,7 +21,33 @@ So the full app **requests camera permission up front at Capture start**,
 disables Take photo until granted, and shows clear denial handling
 (retry / app settings / gallery fallback).
 
-## Features (v0.2.0)
+## What's new in v0.3.0 (user friendly)
+
+- Bahasa Indonesia sederhana di seluruh aplikasi: Siapkan → Foto → Ukur →
+  Bentuk → Hasil, dengan progress bar, petunjuk per langkah, dan tombol besar.
+- 19 bentuk berkelompok + kolom pencarian bentuk + bentuk bebas/custom
+  dengan nama sendiri; pembanding custom dengan nama sendiri, P wajib, L opsional.
+- Foto: sudut berikutnya disorot, foto Depan ditandai paling penting,
+  kualitas foto dijelaskan dengan bahasa manusia.
+- Ukur: petunjuk ketuk titik satu per satu, tombol batalkan titik terakhir,
+  ukuran ditulis P × L × T.
+- Bentuk/Hasil: ukuran detail dan cek akurasi dilipat sebagai opsi,
+  ekspor dijelaskan kegunaannya (STL cetak 3D, OBJ edit, GLB web/AR, JSON data).
+- Draft tersimpan otomatis; tombol Scan benda baru benar-benar memulai bersih.
+- Titik kuning profil otomatis: siluet foto Depan menjadi profil, siluet
+  foto samping menjadi profil kedalaman; geseran manual pengguna selalu menang.
+- Foto keliling terpandu 8 sudut (45° apart) + atas + detail; semua siluet
+  digabung sebagai visual hull (cross-section diukir tiap strip siluet),
+  adaptasi cara scanner mahal untuk HP biasa tanpa LiDAR/structured light.
+- Referensi resmi: stiker persegi panjang ditempel rata di benda
+  (preset bawaan, ukuran P × L mm diisi pengguna, contoh 50 × 30),
+  dengan deteksi otomatis ujung panjang stiker berwarna mencolok di foto
+  Depan untuk memasang titik ukur 1-2.
+- Segmentasi siluet flood-fill dari tepi foto (tahan gradasi/bayangan),
+  foto Atas menjadi footprint tapak yang mengukir bentuk denah, dan warna
+  model digabung dari foto Depan/Kanan/Belakang/Kiri.
+
+## Features (v0.2.0, still included)
 
 Bundled local web assets (`index.html`, `app.css`, `app.js`,
 `geometry.js` — no external CDN/resources, works offline, Android 8.1
