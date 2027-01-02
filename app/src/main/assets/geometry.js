@@ -370,8 +370,11 @@
       'o ' + String(name || 'scan').replace(/\s+/g, '_')];
     var i;
     for (i = 0; i < p.length; i += 3) {
-      lines.push('v ' + p[i].toFixed(4) + ' ' + (-p[i + 2]).toFixed(4) + ' ' +
-        (p[i + 1] + H / 2).toFixed(4));
+      var line = 'v ' + p[i].toFixed(4) + ' ' + (-p[i + 2]).toFixed(4) + ' ' +
+        (p[i + 1] + H / 2).toFixed(4);
+      if (mesh.colors) line += ' ' + mesh.colors[i].toFixed(3) + ' ' +
+        mesh.colors[i + 1].toFixed(3) + ' ' + mesh.colors[i + 2].toFixed(3);
+      lines.push(line);
     }
     for (i = 0; i < uv.length; i += 2) {
       lines.push('vt ' + uv[i].toFixed(4) + ' ' + uv[i + 1].toFixed(4));
@@ -417,7 +420,8 @@
     var norF = new Float32Array(normals);
     var uvF = new Float32Array(uv);
     var idx32 = new Uint32Array(idx);
-    var chunks = [posF, norF, uvF, idx32];
+    var colF = mesh.colors ? new Float32Array(mesh.colors) : null;
+    var chunks = colF ? [posF, norF, uvF, colF, idx32] : [posF, norF, uvF, idx32];
     var binLen = 0, offsets = [];
     chunks.forEach(function (c) {
       while (binLen % 4) binLen++;
@@ -433,8 +437,9 @@
       meshes: [{
         name: String(name || 'scan'),
         primitives: [{
-          attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 },
-          indices: 3, material: 0
+          attributes: colF ? { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2, COLOR_0: 3 }
+            : { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 },
+          indices: colF ? 4 : 3, material: 0
         }]
       }],
       materials: [{
@@ -447,9 +452,13 @@
       accessors: [
         { bufferView: 0, componentType: 5126, count: vCount, type: 'VEC3', min: min, max: max },
         { bufferView: 1, componentType: 5126, count: vCount, type: 'VEC3' },
-        { bufferView: 2, componentType: 5126, count: vCount, type: 'VEC2' },
+        { bufferView: 2, componentType: 5126, count: vCount, type: 'VEC2' }
+      ].concat(colF ? [
+        { bufferView: 3, componentType: 5126, count: vCount, type: 'VEC3' },
+        { bufferView: 4, componentType: 5125, count: idx.length, type: 'SCALAR' }
+      ] : [
         { bufferView: 3, componentType: 5125, count: idx.length, type: 'SCALAR' }
-      ],
+      ]),
       bufferViews: [
         { buffer: 0, byteOffset: offsets[0], byteLength: posF.byteLength, target: 34962 },
         { buffer: 0, byteOffset: offsets[1], byteLength: norF.byteLength, target: 34962 },
