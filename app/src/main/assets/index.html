@@ -1,224 +1,86 @@
 <!DOCTYPE html>
-<html lang="id">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<title>3D Scanner</title>
-<link rel="stylesheet" href="app.css">
-</head>
+<html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Scanner Part Mobil</title><link rel="stylesheet" href="app.css"></head>
 <body>
-<header>
-  <div class="logo" aria-hidden="true">
-    <svg viewBox="0 0 48 48" width="34" height="34">
-      <path d="M6 16V8a2 2 0 0 1 2-2h8M32 6h8a2 2 0 0 1 2 2v8M42 32v8a2 2 0 0 1-2 2h-8M16 42H8a2 2 0 0 1-2-2v-8" fill="none" stroke="#22d3ee" stroke-width="3.4" stroke-linecap="round"/>
-      <path d="M24 13l9 5v10l-9 5-9-5V18z" fill="none" stroke="#f8fafc" stroke-width="2.6" stroke-linejoin="round"/>
-      <path d="M15 18l9 5 9-5M24 23v10" fill="none" stroke="#f8fafc" stroke-width="2.6" stroke-linejoin="round"/>
-    </svg>
-  </div>
-  <div>
-    <h1>3D Scanner</h1>
-    <p class="sub">Foto benda, jadi model 3D siap ekspor</p>
-  </div>
-  <button id="btnSavedTop" class="ghost" type="button">Tersimpan</button>
-</header>
-<nav id="steps">
-  <button type="button" data-step="agree" class="on">1 Siapkan</button>
-  <button type="button" data-step="capture">2 Foto</button>
-  <button type="button" data-step="measure">3 Ukur</button>
-  <button type="button" data-step="profile">4 Bentuk</button>
-  <button type="button" data-step="model">5 Hasil</button>
-  <button type="button" data-step="saved">Tersimpan</button>
-</nav>
-<div class="progressWrap" aria-hidden="true"><div id="progressBar"></div></div>
-<p id="stepHint" class="stepHint"></p>
+<header><h1>Scanner Part Mobil</h1><p class="sub">Scan part → model 3D referensi Fusion 360</p></header>
+
 <main>
-<section id="step-agree" class="step on">
-  <h2>Siapkan benda &amp; pembanding ukuran</h2>
-  <div class="tip"><b>Cara gampang:</b> tempel <b>stiker persegi panjang</b> rata di benda, taruh benda di latar polos terang. Stiker itu referensi ukuran resminya.</div>
-  <label>Nama benda<input id="fName" type="text" placeholder="Contoh: tumbler hitam" autocomplete="off"></label>
-  <div class="row">
-    <label>Cari bentuk<input id="fShapeSearch" type="search" placeholder="Ketik: botol, vas, kotak..." autocomplete="off"></label>
-    <label>Bentuk paling mirip
-      <select id="fShape">
-        <optgroup label="Wadah &amp; dapur">
-          <option value="tumbler">Tumbler / gelas travel</option><option value="bottle">Botol</option>
-          <option value="can">Kaleng</option><option value="jar">Toples</option>
-          <option value="mug">Mug / cangkir bergagang</option><option value="bowl">Mangkuk</option>
-          <option value="plate">Piring</option><option value="bucket">Ember</option>
-        </optgroup>
-        <optgroup label="Bentuk dasar">
-          <option value="box">Kotak</option><option value="cylinder">Silinder</option>
-          <option value="cone">Kerucut</option><option value="pyramid">Piramida</option>
-          <option value="sphere">Bola</option><option value="egg">Telur</option>
-          <option value="capsule">Kapsul</option><option value="tube">Tabung / pipa</option>
-        </optgroup>
-        <optgroup label="Lainnya">
-          <option value="vase">Vas</option><option value="pot">Pot tanaman</option>
-          <option value="freeform">Bentuk bebas / custom — tulis sendiri</option>
-        </optgroup>
-      </select>
-    </label>
-    <label>Warna utama<input id="fColor" type="color" value="#334155"></label>
-  </div>
-  <label id="shapeLabelWrap" hidden>Nama bentuk bebas<input id="fShapeLabel" type="text" placeholder="Contoh: lampu meja unik" autocomplete="off"></label>
-  <label>Pembanding ukuran di foto
-    <select id="fRefType">
-      <option value="sticker" selected>🏷️ Stiker persegi panjang — ditempel di benda</option>
-      <option value="card">Kartu bank / KTP — sisi panjang</option>
-      <option value="ruler">Penggaris — bagian yang ditandai</option>
-      <option value="coin">Koin — diameter</option>
-      <option value="battery">Baterai AA — panjang</option>
-      <option value="a4">Kertas A4 — sisi panjang</option>
-      <option value="custom">Lainnya — tulis sendiri</option>
-    </select>
-  </label>
-  <div class="row">
-    <label>Panjang pembanding P (mm)<input id="fRefMm" type="number" inputmode="decimal" step="0.1" min="1" value="50"></label>
-    <label>Toleransi cek (%)<input id="fTol" type="number" inputmode="decimal" step="0.5" min="0.1" value="2"></label>
-  </div>
-  <div class="row">
-    <label id="refLabelWrap" hidden>Nama pembanding<input id="fRefLabel" type="text" placeholder="Contoh: kartu member" autocomplete="off"></label>
-    <label>Lebar pembanding L (mm, boleh kosong)<input id="fRefWidth" type="number" inputmode="decimal" step="0.1" min="0" placeholder="Lebar stiker, contoh 30" value="30"></label>
-  </div>
-  <p class="hint" id="refHint"></p>
-  <div class="card">
-    <div class="row spread"><b>✨ AI Gemini</b><span class="hint">opsional, bikin scanner jauh lebih pintar</span></div>
-    <p class="hint">Masukkan API key Gemini punyamu sendiri. Key hanya tersimpan di HP ini dan hanya dikirim ke Google saat kamu menekan Analisis AI. Tanpa key pun scanner tetap jalan seperti biasa.</p>
-    <label>API key Gemini<input id="fGeminiKey" type="password" placeholder="Tempel API key di sini" autocomplete="off"></label>
-    <div class="row">
-      <label>Model<input id="fGeminiModel" type="text" value="gemini-3.5-flash-lite" readonly></label>
-      <button id="btnGeminiSave" type="button">Simpan key</button>
-      <button id="btnGeminiClear" type="button">Hapus key</button>
-    </div>
-    <p id="geminiKeyStatus" class="hint"></p>
-  </div>
-  <button class="primary" type="button" data-goto="capture">Lanjut: ambil foto →</button>
+<section id="scr-home" class="scr on">
+  <button id="btnScan" class="bigscan" type="button">📷 Scan Part</button>
+  <p class="hint">Taruh part di latar polos terang (plastik hitam: latar terang membantu). App mengambil foto sendiri sambil kamu mengelilingi part, lalu minta part dibalik untuk sisi belakang. Tidak perlu pilih bentuk, tidak wajib stiker.</p>
+  <div id="draftBox"></div>
+  <h2>Proyek tersimpan</h2><div id="projectList"></div>
 </section>
 
-
-<section id="step-capture" class="step">
-  <h2>Foto bendanya</h2>
-  <div id="permBox" class="card warn" hidden>
-    <p id="permText">Izin kamera dibutuhkan supaya tombol Ambil foto bisa bekerja.</p>
-    <div class="row">
-      <button id="btnPerm" class="primary" type="button">Izinkan kamera</button>
-      <button id="btnSettings" type="button">Pengaturan aplikasi</button>
-    </div>
-    <p class="hint">Tanpa izin kamera pun kamu tetap bisa pilih foto dari galeri.</p>
+<section id="scr-capture" class="scr">
+  <h2 id="capTitle">Sisi depan</h2>
+  <div class="camwrap">
+    <video id="video" playsinline muted></video>
+    <div id="bboxOverlay"></div>
+    <div id="guide">Menyiapkan kamera…</div>
   </div>
-  <div class="tip"><b>Foto Depan paling penting</b> (stiker referensi terlihat menempel di benda). Lalu putar benda 45° tiap foto keliling — 8 sudut + atas + detail. Makin lengkap, makin mirip scanner mahal. Terfoto: <b id="coverage">0 / 10</b></div><p id="nextAngleHint" class="nextHint"></p>
-    <div class="card">
-    <div class="row spread"><b>🎥 Live camera</b><span class="hint">lihat langsung, jepret tiap sudut</span></div>
-    <video id="liveVideo" playsinline muted hidden></video>
-    <p id="liveStatus" class="hint">Live camera mati. Nyalakan buat melihat benda langsung dan menjepret tiap sudut tanpa keluar aplikasi.</p>
-    <div class="row">
-      <button id="btnLive" type="button">🎥 Nyalakan live camera</button>
-      <button id="btnSnap" type="button" hidden>📸 Jepret sudut ini</button>
-    </div>
-  </div>
-  <div id="angleGrid"></div>
-  <input id="fileCamera" type="file" accept="image/*" capture="environment" hidden>
-  <input id="fileGallery" type="file" accept="image/*" hidden>
-  <button class="primary" type="button" data-goto="measure">Lanjut: ukur ukuran →</button>
-</section>
-
-<section id="step-measure" class="step">
-  <h2>Ukur dari foto</h2>
-  <div class="tip">Ketuk 6 titik mengikuti petunjuk di bawah foto. Nggak mau ketuk? Ketik P × L × T langsung — <b>angka yang kamu ketik selalu menang</b>.</div>
-  <canvas id="measureCanvas" width="340" height="380"></canvas>
-  <p id="tapStatus" class="hint">Belum ada foto Depan — ambil dulu, atau ketik ukurannya di bawah.</p>
-  <div class="row">
-    <button id="btnStickerDetect" type="button">🏷️ Deteksi stiker otomatis</button>
-    <button id="btnTapUndo" type="button">↩ Batalkan titik terakhir</button>
-    <button id="btnTapClear" type="button">Ulangi semua titik</button>
-    <button id="btnTapApply" type="button">Pakai hasil titik ini</button>
-  </div>
-  <div class="row3">
-    <label>Panjang P (mm)<input id="fW" type="number" inputmode="decimal" step="0.1" min="1"></label>
-    <label>Lebar L (mm)<input id="fD" type="number" inputmode="decimal" step="0.1" min="1"></label>
-    <label>Tinggi T (mm)<input id="fH" type="number" inputmode="decimal" step="0.1" min="1"></label>
-  </div>
-  <p class="hint" id="measureResult"></p>
-  <button class="primary" type="button" data-goto="profile">Lanjut: rapikan bentuk →</button>
-</section>
-
-<section id="step-profile" class="step">
-  <h2>Rapikan bentuknya</h2>
-  <div class="card"><div class="row spread"><b>✨ Analisis AI (Gemini)</b><span class="hint">dari foto-foto kamu</span></div>
-  <p class="hint">AI mengenali benda, memilih bentuk, memasang titik kuning mengikuti siluet, mencari stiker referensi, dan memperkirakan ukuran P × L × T.</p>
-  <button id="btnGeminiAnalyze" class="primary" type="button">✨ Analisis foto dengan AI</button>
-  <p id="geminiStatus" class="hint"></p></div>
-  <div class="tip"><b>Titik kuning terpasang otomatis</b> mengikuti siluet foto Depan, dan foto samping otomatis membentuk kedalamannya. Kalau ada yang meleset, geser titiknya manual — geseranmu yang menang.</div>
-  <canvas id="profileCanvas" width="340" height="420"></canvas>
-  <p id="profileStatus" class="hint"></p>
+  <canvas id="analyze" width="160" height="120" hidden></canvas>
+  <div class="row"><span id="capCount">0 foto</span><span id="quality"></span></div>
+  <h3>Peta cakupan</h3>
+  <div class="coverage"><div><b>Depan</b><div id="covFront" class="covgrid"></div></div>
+  <div><b>Belakang</b><div id="covBack" class="covgrid"></div></div></div>
+  <p class="hint" id="covHint"></p>
+  <label>Ukuran kotak part (geser bila kotak tidak pas)
+    <input id="bboxSize" type="range" min="40" max="96" value="82"></label>
   <div class="row wrap">
-    <button id="btnTrace" type="button">✨ Pasang ulang titik otomatis</button>
-    <button id="btnTraceSide" type="button">Ikuti foto samping</button>
-    <button id="btnProfileReset" type="button">Kembalikan bentuk awal</button>
+    <button id="btnPause" type="button">⏸ Jeda</button>
+    <button id="btnManual" type="button">Jepret manual</button>
+    <label class="filebtn">Tambah dari galeri<input id="fileGallery" type="file" accept="image/*" multiple hidden></label>
   </div>
-  <details class="advanced"><summary>Ukuran detail (opsional, untuk hasil lebih persis)</summary><h3>Ukuran detail (mm)</h3>
-  <div class="row3">
-    <label>Tinggi total<input id="pH" type="number" inputmode="decimal" step="0.1"></label>
-    <label>Diameter atas / tutup<input id="pTop" type="number" inputmode="decimal" step="0.1"></label>
-    <label>Tinggi tutup<input id="pLidH" type="number" inputmode="decimal" step="0.1"></label>
-    <label>Diameter bahu<input id="pShoulder" type="number" inputmode="decimal" step="0.1"></label>
-    <label>Diameter badan terlebar<input id="pWidest" type="number" inputmode="decimal" step="0.1"></label>
-    <label>Diameter alas<input id="pBase" type="number" inputmode="decimal" step="0.1"></label>
-    <label>Tinggi kaki/alas<input id="pFootH" type="number" inputmode="decimal" step="0.1"></label>
-  </div>
-  <button id="btnProfileTyped" type="button">Pakai ukuran detail ini</button>
-  </details>
-  <button class="primary" type="button" data-goto="model">Lihat hasil 3D →</button>
+  <button id="btnFlip" class="primary" type="button">Sisi depan selesai → balik part</button>
+  <button id="btnBuild" class="primary" type="button" hidden>Selesai → buat model 3D</button>
+  <button id="btnCancelCap" type="button">Simpan draft &amp; keluar</button>
+  <p class="hint">Permukaan hitam mengkilap sulit: tempel beberapa titik masking tape / semprot scanning spray tipis (tes dulu di titik tersembunyi untuk part pelanggan).</p>
 </section>
 
-<section id="step-model" class="step">
-  <h2>Hasil 3D kamu</h2>
-  <canvas id="modelCanvas" width="360" height="380"></canvas>
-  <p class="hint">Geser model untuk memutar. Balok biru = pembanding ukuran skala asli. <span id="modelDims"></span></p>
-  <div class="checks">
-    <label><input type="checkbox" id="optLite" checked> Mode ringan (HP lama)</label>
-    <label><input type="checkbox" id="optDims" checked> Garis ukuran</label>
-    <label><input type="checkbox" id="optSkin" checked> Warna dari foto Depan</label>
-    <label><input type="checkbox" id="optRef" checked> Balok pembanding</label>
+<section id="scr-result" class="scr">
+  <h2>Model 3D</h2>
+  <canvas id="viewer" width="360" height="360"></canvas>
+  <p class="hint">Geser untuk memutar, cubit / tombol untuk zoom.</p>
+  <div class="row wrap">
+    <button id="zoomIn" type="button">＋ Zoom</button><button id="zoomOut" type="button">－</button>
+    <label><input type="checkbox" id="optWire"> Wireframe</label>
+    <label><input type="checkbox" id="optColor" checked> Warna foto</label>
   </div>
-  <details class="advanced"><summary>Cek akurasi (opsional)</summary><h3>Cek akurasi</h3>
-  <p class="hint">Ukur satu bagian benda asli pakai penggaris/jangka sorong, lalu bandingkan dengan model.</p>
-  <div class="row3">
-    <label>Bagian yang dicek<input id="vLabel" type="text" placeholder="Contoh: diameter tutup"></label>
-    <label>Asli (mm)<input id="vReal" type="number" inputmode="decimal" step="0.1"></label>
-    <label>Model (mm)<input id="vModel" type="number" inputmode="decimal" step="0.1"></label>
+  <label>Potong tampilan (clipping) <input id="clip" type="range" min="-100" max="100" value="100"></label>
+  <div class="card"><b>Ukuran P × L × T</b><p id="dims" class="dims"></p>
+  <p class="hint" id="calibStatus"></p>
+  <div class="row">
+    <label>Kalibrasi jangka sorong
+      <select id="calAxis"><option value="P">Panjang P</option><option value="L">Lebar L</option><option value="T">Tinggi/kedalaman T</option></select></label>
+    <label>Ukuran nyata (mm)<input id="calValue" type="number" inputmode="decimal" step="0.1" min="1" placeholder="mis. 238,5"></label>
+    <button id="btnCalibrate" type="button">Kalibrasi skala</button>
   </div>
   <div class="row">
-    <select id="vPreset">
-      <option value="">Isi dari ukuran...</option>
-      <option value="width">Panjang P</option><option value="depth">Lebar L</option><option value="height">Tinggi T</option>
-    </select>
-    <button id="btnValidate" type="button">Cek sekarang</button>
+    <label>Kedalaman lengkung (mm)<input id="depthMm" type="number" inputmode="decimal" step="1" min="5"></label>
+    <label>Ketebalan dinding (mm)<input id="thickMm" type="number" inputmode="decimal" step="0.5" min="0.5" value="3"></label>
+    <button id="btnRebuild" type="button">Bangun ulang</button>
   </div>
-  <p id="validateResult" class="hint"></p>
-  </details>
-  <h3>Simpan &amp; bagikan</h3>
-  <button id="btnSave" class="primary" type="button">💾 Simpan di HP ini</button>
-  <p id="saveStatus" class="hint"></p>
-  <div class="row wrap">
-    <button type="button" data-export="stl">STL — cetak 3D</button>
-    <button type="button" data-export="obj">OBJ — edit 3D</button>
-    <button type="button" data-export="glb">GLB — web / AR</button>
-    <button type="button" data-export="json">JSON — data ukuran</button>
-  </div>
-  <p id="exportStatus" class="hint"></p>
-  <p class="hint">File ekspor menjaga ukuran P × L × T yang kamu sepakati. Bentuknya mengikuti siluet foto + ukuran yang kamu masukkan, bukan fotogrametri penuh.</p>
-</section>
+  <button id="btnMirror" type="button">🪞 Mirror kiri ↔ kanan</button>
+  <p class="hint" id="meshInfo"></p></div>
 
-<section id="step-saved" class="step">
-  <h2>Scan tersimpan</h2>
-  <p class="hint">Hanya tersimpan di HP ini, tidak dikirim ke mana-mana.</p>
-  <div id="savedList"></div>
-  <button id="btnNewScan" class="primary" type="button">+ Scan benda baru</button>
+  <div class="card"><b>Catatan proyek</b>
+    <label>Nama part<input id="fName" type="text" placeholder="Cover foglamp"></label>
+    <div class="row">
+      <label>Mobil / tahun<input id="fCar" type="text" placeholder="mis. Avanza 2019"></label>
+      <label>Sisi<select id="fSide"><option value="">—</option><option>Kiri</option><option>Kanan</option></select></label>
+    </div>
+    <label>Kode part di belakang<input id="fCode" type="text"></label>
+    <label>Ukuran jangka sorong &amp; posisi klip<textarea id="fNotes" rows="3" placeholder="Diameter lubang … mm, jarak antar klip … mm"></textarea></label>
+  </div>
+  <button id="btnSave" class="primary" type="button">💾 Simpan proyek</button>
+  <button id="btnExport" class="primary" type="button">📦 Ekspor paket proyek (.zip)</button>
+  <p class="hint" id="exportStatus"></p>
+  <p class="hint">Paket berisi model.stl, model.obj, model.glb, foto capture, catatan-ukuran.md, metadata.json. Model adalah referensi bentuk dari siluet foto, bukan fotogrametri penuh — cek ukuran kunci dengan jangka sorong sebelum cetak final.</p>
+  <button id="btnHome" type="button">← Kembali</button>
 </section>
 </main>
-<footer><span id="diagLine"></span></footer>
-<script src="geometry.js"></script>
-<script src="app.js"></script>
-</body>
-</html>
+<footer><span id="diag"></span></footer>
+<script src="geometry.js"></script><script src="partscan.js"></script><script src="app.js"></script>
+</body></html>
