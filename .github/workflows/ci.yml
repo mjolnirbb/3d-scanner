@@ -25,6 +25,11 @@ jobs:
           yes | "$SDKMANAGER" --licenses > /dev/null || true
           "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0"
 
+      - name: JS core tests
+        run: |
+          node tests/partscan.test.js
+          node tests/geometry.test.js
+
       - name: Build debug APK
         run: bash gradlew assembleDebug --stacktrace
 
